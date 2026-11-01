@@ -1,0 +1,20 @@
+[project]
+name = "homero"
+version = "0.1.0"
+description = "Simulador de estratégias com comitê de previsores e filtro de entropia (B3)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "scipy", "statsmodels", "pyyaml"]
+
+[project.optional-dependencies]
+dev = ["pytest", "jupyter", "streamlit", "matplotlib"]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

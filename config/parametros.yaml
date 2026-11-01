@@ -1,0 +1,42 @@
+# Parâmetros FIXADOS ANTES DE RODAR (especificação, seções 4.4 a 4.10).
+# Qualquer mudança aqui depois de ver resultados precisa ser registrada e justificada.
+
+periodo:
+  calibracao_inicio: 2018-01-01
+  teste: [2019, 2020, 2021, 2022, 2023, 2024]
+
+comite:
+  modelos: [ARIMA, CMTD1, CMTD2, HMM]
+  tau: 0.9                 # maioria de 3 de 4; empate 2-2 = veto
+  tau_sensibilidade: [0.5] # unanimidade
+  # Plano B (3 modelos): com 3 votos, a maioria 2-1 tem H = 0,918 > 0,9.
+  # Para "maioria de 2 de 3" é preciso tau entre 0,918 e 1,585 (sugestão: 0,92). Confirmar com a orientadora.
+  tau_tres_modelos: 0.92
+
+voto_arima:
+  regra: "sinal(previsao[t+1] - fechamento[t])"   # decidido em 01/11/2026
+  delta: 0.0                                       # versão automática do ARIMA usa limiar 0
+
+execucao:
+  principal: abertura_seguinte
+  sensibilidade: [mesmo_fechamento, fechamento_seguinte]
+
+custos:
+  por_ordem: 0.0008        # emolumentos 0,03% + slippage 0,05%
+  slippage_sensibilidade: [0.0010, 0.0020]
+
+e4:
+  k_grade: [1.0, 1.5, 2.0] # calibrado no Walk-Forward
+  janela_sigma: 20
+  criterio_calibracao: sharpe_liquido
+
+carteira:
+  fatias_por_grupo: 10
+  rebalanceamento: anual
+  deslistadas: cdi_sem_substituicao   # PENDENTE: o que fazer no rebalanceamento
+
+metrica_principal: "Sharpe líquido E1 do comitê x Buy and Hold, carteira agregada, fora da amostra"
+
+controles:
+  filtro_aleatorio_repeticoes: 1000
+  semente: 20261101

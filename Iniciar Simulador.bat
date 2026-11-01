@@ -1,0 +1,87 @@
+@echo off
+chcp 65001 >nul
+title Simulador Homero
+cd /d "%~dp0"
+
+rem ---------- 1. Procurar um Python compativel (3.12 ou 3.13) ----------
+rem  O Python 3.15 e novo demais: numpy/statsmodels ainda nao instalam nele.
+set "PY="
+py -3.12 --version >nul 2>&1 && set "PY=py -3.12"
+if not defined PY ( py -3.13 --version >nul 2>&1 && set "PY=py -3.13" )
+if not defined PY (
+    py --version >nul 2>&1
+    if errorlevel 1 (
+        echo.
+        echo  O Python nao esta instalado neste computador.
+        echo  Instale pelo site python.org e clique de novo neste icone.
+        start "" "https://www.python.org/downloads/"
+        pause
+        exit /b
+    )
+    echo.
+    echo  Instalando o Python 3.12 ^(versao compativel com as bibliotecas do projeto^)...
+    py install 3.12
+    py -3.12 --version >nul 2>&1 && set "PY=py -3.12"
+)
+if not defined PY (
+    echo.
+    echo  Nao consegui instalar o Python 3.12 automaticamente.
+    echo  Mande um print desta janela para o Claude.
+    pause
+    exit /b
+)
+
+rem ---------- 2. Preparar o ambiente ----------
+set "VPY=.venv\Scripts\python.exe"
+if exist "%VPY%" (
+    "%VPY%" -c "import sys, numpy; assert sys.version_info[:2] in ((3,12),(3,13))" >nul 2>&1
+    if errorlevel 1 (
+        echo.
+        echo  O ambiente anterior esta incompleto. Recriando...
+        rmdir /s /q .venv
+    )
+)
+if not exist "%VPY%" (
+    echo.
+    echo  Preparando o ambiente com %PY%. Isso leva alguns minutos...
+    %PY% -m venv .venv
+    "%VPY%" -m pip install --upgrade pip
+    "%VPY%" -m pip install -e . pytest
+    "%VPY%" -c "import numpy" >nul 2>&1
+    if errorlevel 1 (
+        echo.
+        echo  A instalacao das bibliotecas falhou. Mande um print desta janela para o Claude.
+        pause
+        exit /b
+    )
+    echo.
+    echo  Ambiente pronto!
+    timeout /t 2 >nul
+)
+
+rem ---------- 3. Menu ----------
+:menu
+cls
+echo.
+echo  ==============================================
+echo     SIMULADOR HOMERO  -  Mestrado PPGMC/UESC
+echo  ==============================================
+echo.
+echo   1 - Ver os cenarios A, B e C (simulador x gabarito)
+echo   2 - Rodar todos os testes automaticos
+echo   3 - Preparar os dados (COTAHIST, CDI e saltos de preco)
+echo   4 - Abrir a pasta do projeto no VS Code
+echo   0 - Sair
+echo.
+set "op="
+set /p op=  Escolha uma opcao e tecle Enter:
+
+if "%op%"=="1" ( "%VPY%" mostrar_cenarios.py & pause & goto menu )
+if "%op%"=="2" ( "%VPY%" -m pytest -v & pause & goto menu )
+if "%op%"=="3" ( "%VPY%" preparar_dados.py & pause & goto menu )
+if "%op%"=="4" (
+    where code >nul 2>&1 && ( code . ) || ( echo. & echo  VS Code nao encontrado. Baixe em https://code.visualstudio.com & start "" "https://code.visualstudio.com/" & pause )
+    goto menu
+)
+if "%op%"=="0" exit /b
+goto menu

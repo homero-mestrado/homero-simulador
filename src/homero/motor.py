@@ -1,0 +1,207 @@
+"""Motor de UMA fatia (uma ação, um compartimento de capital).
+
+Linha do tempo de cada pregão t (execução "abertura_seguinte", a principal):
+  1. ABERTURA de t: executa a ordem pendente decidida em t-1 (com custos).
+  2. Caixa parado rende o CDI do dia.
+  3. FECHAMENTO de t: marca o patrimônio; E4 confere alvo/stop.
+  4. Após o fechamento: votos de t -> comitê -> estratégia -> ordem pendente para t+1.
+
+Modos de execução (seção 4.8 da especificação):
+  - "mesmo_fechamento"    : executa no próprio fechamento do sinal (limite OTIMISTA; viés de antecipação)
+  - "abertura_seguinte"   : abertura de t+1 (PRINCIPAL)
+  - "fechamento_seguinte" : fechamento de t+1 (limite PESSIMISTA)
+
+Custo por ordem c sobre o valor negociado:
+  compra com valor X -> quantidade = X·(1 - c)/P
+  venda              -> caixa += quantidade·P·(1 - c)
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional, Sequence
+
+import numpy as np
+
+from .comite import ALTA, BAIXA, ESTAVEL, VETO
+
+ESTRATEGIAS = ("BH", "E1", "E2", "E3", "E4")
+MODOS_EXECUCAO = ("mesmo_fechamento", "abertura_seguinte", "fechamento_seguinte")
+
+
+@dataclass
+class ConfigMotor:
+    capital: float = 10_000.0
+    custo: float = 0.0008                 # emolumentos 0,03% + slippage 0,05%
+    execucao: str = "abertura_seguinte"
+    k: float = 1.5                        # multiplicador do alvo/stop (E4)
+    sigma_fixo: Optional[float] = None    # se None, usa σ20 dos 20 pregões anteriores à compra
+    e4_regra: str = "alvo_stop"           # "alvo_stop" (atual) ou "antiga" (vende se posição > aporte)
+    descartar_compra_ultimo_dia: bool = True
+    liquidar_no_fim: bool = True
+
+
+@dataclass
+class ResultadoFatia:
+    estrategia: str
+    patrimonio: np.ndarray                # patrimônio no fechamento de cada pregão
+    n_ordens: int
+    custo_total: float
+    dias_posicionado: int
+    ordens: list = field(default_factory=list)  # (dia, tipo, preço, valor, motivo)
+
+    @property
+    def retorno(self) -> float:
+        return self.patrimonio[-1] / self.patrimonio_inicial - 1
+
+    patrimonio_inicial: float = 10_000.0
+
+    @property
+    def mdd(self) -> float:
+        serie = np.concatenate([[self.patrimonio_inicial], self.patrimonio])
+        picos = np.maximum.accumulate(serie)
+        return float(np.max(1 - serie / picos))
+
+
+def _sigma20(fechamento: np.ndarray, t_exec: int) -> float:
+    """Desvio-padrão amostral (n-1) dos retornos diários dos 20 pregões anteriores ao dia t_exec."""
+    ini = max(0, t_exec - 21)
+    janela = fechamento[ini:t_exec]
+    r = np.diff(janela) / janela[:-1]
+    if len(r) < 2:
+        return float("nan")
+    return float(np.std(r, ddof=1))
+
+
+def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimonio: float,
+                   aporte: float, t: int, bloqueio_reentrada: int):
+    """Regra de cada estratégia (tabela 4.5). Retorna None, ("vende",) ou ("compra", valor)."""
+    fora = qtd <= 1e-12
+    if estrategia == "BH":
+        return ("compra", caixa) if (t == 0 and fora) else None
+
+    if decisao is VETO or decisao == BAIXA:
+        return None if fora else ("vende",)
+
+    if estrategia == "E1":
+        if decisao == ALTA and fora:
+            return ("compra", caixa)
+        return None
+
+    if estrategia == "E2":
+        if decisao == ALTA and caixa > 1e-9:
+            return ("compra", caixa)                          # todo o caixa da fatia
+        if decisao == ESTAVEL and fora and patrimonio > aporte + 1e-9:
+            return ("compra", patrimonio - aporte)            # só o excedente
+        return None
+
+    if estrategia in ("E3", "E4"):
+        if t <= bloqueio_reentrada:                           # E4: reentrada só com sinal de dia posterior
+            return None
+        if decisao in (ALTA, ESTAVEL) and fora:
+            return ("compra", caixa)
+        return None
+
+    raise ValueError(f"Estratégia desconhecida: {estrategia}")
+
+
+def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: str,
+                  cfg: ConfigMotor = ConfigMotor(), abertura: Optional[Sequence[float]] = None,
+                  cdi_diario: Optional[Sequence[float]] = None) -> ResultadoFatia:
+    """Simula uma estratégia numa fatia.
+
+    fechamento : preços de fechamento por pregão
+    decisoes   : decisão do comitê após o fechamento de cada pregão (1, 0, -1 ou None = veto)
+    abertura   : preços de abertura (se None, usa o fechamento — caso dos cenários hipotéticos)
+    cdi_diario : taxa do CDI por pregão (se None, caixa rende 0)
+    """
+    if estrategia not in ESTRATEGIAS:
+        raise ValueError(estrategia)
+    if cfg.execucao not in MODOS_EXECUCAO:
+        raise ValueError(cfg.execucao)
+
+    fech = np.asarray(fechamento, dtype=float)
+    abre = fech if abertura is None else np.asarray(abertura, dtype=float)
+    cdi = np.zeros(len(fech)) if cdi_diario is None else np.asarray(cdi_diario, dtype=float)
+    n = len(fech)
+    c = cfg.custo
+    aporte = cfg.capital
+
+    caixa, qtd = cfg.capital, 0.0
+    p0 = alvo = stop = None
+    pendente = None
+    bloqueio = -1
+    custo_total = 0.0
+    ordens = []
+    patrimonio = np.zeros(n)
+    dias_pos = 0
+
+    def executar(ordem, preco, t, motivo=""):
+        nonlocal caixa, qtd, custo_total, p0, alvo, stop
+        if ordem[0] == "compra":
+            valor = min(ordem[1], caixa)
+            if valor <= 1e-9:
+                return
+            qtd += valor * (1 - c) / preco
+            caixa -= valor
+            custo_total += valor * c
+            p0 = preco
+            if estrategia == "E4" and cfg.e4_regra == "alvo_stop":
+                sig = cfg.sigma_fixo if cfg.sigma_fixo is not None else _sigma20(fech, t)
+                alvo, stop = p0 * (1 + cfg.k * sig), p0 * (1 - cfg.k * sig)
+            ordens.append((t, "compra", preco, valor, motivo))
+        else:
+            if qtd <= 1e-12:
+                return
+            bruto = qtd * preco
+            caixa += bruto * (1 - c)
+            custo_total += bruto * c
+            qtd = 0.0
+            p0 = alvo = stop = None
+            ordens.append((t, "venda", preco, bruto, motivo))
+
+    for t in range(n):
+        ultimo = t == n - 1
+        # 1) ordem pendente
+        if pendente is not None and cfg.execucao != "mesmo_fechamento":
+            if not (ultimo and pendente[0] == "compra" and cfg.descartar_compra_ultimo_dia):
+                preco = abre[t] if cfg.execucao == "abertura_seguinte" else fech[t]
+                executar(pendente, preco, t, pendente[-1] if pendente[0] == "vende" else "")
+            pendente = None
+
+        # 2) CDI sobre o caixa
+        caixa *= 1 + cdi[t]
+
+        # 3) fechamento: regras de saída da E4
+        ordem = None
+        if estrategia == "E4" and qtd > 1e-12:
+            if cfg.e4_regra == "alvo_stop" and (fech[t] >= alvo or fech[t] <= stop):
+                ordem = ("vende", "alvo" if fech[t] >= alvo else "stop")
+                bloqueio = t
+            elif cfg.e4_regra == "antiga" and qtd * fech[t] > aporte:
+                ordem = ("vende", "lucro")
+                bloqueio = t
+
+        # 4) sinal do comitê -> estratégia
+        if ordem is None:
+            patr = caixa + qtd * fech[t]
+            o = _decidir_ordem(estrategia, decisoes[t], qtd, caixa, patr, aporte, t, bloqueio)
+            if o is not None:
+                ordem = o if o[0] == "compra" else ("vende", "sinal")
+
+        if ordem is not None:
+            if cfg.execucao == "mesmo_fechamento":
+                executar(ordem, fech[t], t, ordem[-1] if ordem[0] == "vende" else "")
+            elif not ultimo:
+                pendente = ordem
+
+        # 5) liquidação final
+        if ultimo and cfg.liquidar_no_fim and qtd > 1e-12:
+            executar(("vende", "fim"), fech[t], t, "fim")
+
+        patrimonio[t] = caixa + qtd * fech[t]
+        if qtd > 1e-12:
+            dias_pos += 1
+
+    return ResultadoFatia(estrategia=estrategia, patrimonio=patrimonio, n_ordens=len(ordens),
+                          custo_total=custo_total, dias_posicionado=dias_pos, ordens=ordens,
+                          patrimonio_inicial=cfg.capital)
