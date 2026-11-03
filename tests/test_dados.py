@@ -52,3 +52,24 @@ def test_desdobramento_detectado_e_ajustado():
     aj = ajustar_por_eventos(p, ev)["fechamento"]["X"].tolist()
     assert aj == pytest.approx([10.0, 10.1, 10.2, 10.1])
     assert candidatos_eventos(ajustar_por_eventos(p, ev)).empty
+
+
+def test_eventos_so_confirmados(tmp_path):
+    from homero.dados import ler_eventos
+    arq = tmp_path / "eventos.csv"
+    arq.write_text("acao,data_ex,fator,tipo,status,observacao\n"
+                   "A,2020-01-02,2,desdobramento,confirmado,\n"
+                   "B,2020-01-02,3,desdobramento,a_confirmar,\n"
+                   "C,2020-01-02,,cisao,confirmado,\n")
+    ev = ler_eventos(arq)
+    assert list(ev.acao) == ["A"]
+
+
+def test_cdi_acumula_dias_sem_pregao(tmp_path):
+    from homero.dados import ler_cdi
+    arq = tmp_path / "cdi.csv"
+    arq.write_text("data,cdi_pct_dia\n2020-12-30,0.01\n2020-12-31,0.01\n2021-01-04,0.01\n")
+    cal = pd.DatetimeIndex(["2020-12-30", "2021-01-04"])
+    s = ler_cdi(arq, cal)
+    assert s.iloc[0] == pytest.approx(0.0001)
+    assert s.iloc[1] == pytest.approx(1.0001 ** 2 - 1)       # 31/12 rende junto com 04/01

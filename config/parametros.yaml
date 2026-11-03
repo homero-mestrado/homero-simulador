@@ -10,8 +10,13 @@ comite:
   tau: 0.9                 # maioria de 3 de 4; empate 2-2 = veto
   tau_sensibilidade: [0.5] # unanimidade
   # Plano B (3 modelos): com 3 votos, a maioria 2-1 tem H = 0,918 > 0,9.
-  # Para "maioria de 2 de 3" é preciso tau entre 0,918 e 1,585 (sugestão: 0,92). Confirmar com a orientadora.
+  # Para "maioria de 2 de 3" é preciso tau entre 0,918 e 1,585. Decidido em 02/11/2026: 0,92 (levar à orientadora).
   tau_tres_modelos: 0.92
+
+dados:
+  retorno: preco                 # decidido em 02/11/2026: sem dividendos (principal)
+  retorno_sensibilidade: total   # com dividendos, se houver tempo (comparação)
+  eventos: dados/eventos.csv     # só linhas com status = confirmado
 
 voto_arima:
   regra: "sinal(previsao[t+1] - fechamento[t])"   # decidido em 01/11/2026
@@ -33,7 +38,10 @@ e4:
 carteira:
   fatias_por_grupo: 10
   rebalanceamento: anual
-  deslistadas: cdi_sem_substituicao   # PENDENTE: o que fazer no rebalanceamento
+  # Decidido em 02/11/2026: ação que sai da bolsa (deslistagem, OPA, incorporação ou troca de código)
+  # vai para o CDI até o fim do ano; no rebalanceamento seguinte o dinheiro é repartido
+  # igualmente entre as ações restantes do grupo. Sem substituição (evita viés de sobrevivência).
+  deslistadas: cdi_ate_rebalanceamento_e_redistribui
 
 metrica_principal: "Sharpe líquido E1 do comitê x Buy and Hold, carteira agregada, fora da amostra"
 

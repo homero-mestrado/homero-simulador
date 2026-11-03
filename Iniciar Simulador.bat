@@ -70,7 +70,8 @@ echo.
 echo   1 - Ver os cenarios A, B e C (simulador x gabarito)
 echo   2 - Rodar todos os testes automaticos
 echo   3 - Preparar os dados (COTAHIST, CDI e saltos de preco)
-echo   4 - Abrir a pasta do projeto no VS Code
+echo   4 - Conferir os eventos com o Yahoo Finance
+echo   5 - Abrir a pasta do projeto no VS Code
 echo   0 - Sair
 echo.
 set "op="
@@ -79,7 +80,8 @@ set /p op=  Escolha uma opcao e tecle Enter:
 if "%op%"=="1" ( "%VPY%" mostrar_cenarios.py & pause & goto menu )
 if "%op%"=="2" ( "%VPY%" -m pytest -v & pause & goto menu )
 if "%op%"=="3" ( "%VPY%" preparar_dados.py & pause & goto menu )
-if "%op%"=="4" (
+if "%op%"=="4" ( "%VPY%" conferir_yahoo.py & pause & goto menu )
+if "%op%"=="5" (
     where code >nul 2>&1 && ( code . ) || ( echo. & echo  VS Code nao encontrado. Baixe em https://code.visualstudio.com & start "" "https://code.visualstudio.com/" & pause )
     goto menu
 )

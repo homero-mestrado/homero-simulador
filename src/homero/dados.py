@@ -153,9 +153,13 @@ def ler_eventos(caminho) -> pd.DataFrame:
 
     fator = quantas ações novas por ação antiga (desdobramento 1:2 -> 2; grupamento 10:1 -> 0.1;
     bonificação de 10% -> 1.1). Preços ANTERIORES à data_ex são divididos pelo fator.
+    Se houver coluna `status`, só entram as linhas com status = "confirmado".
     """
     ev = pd.read_csv(caminho, parse_dates=["data_ex"])
-    return ev[["acao", "data_ex", "fator"]]
+    if "status" in ev:
+        ev = ev[ev["status"].astype(str).str.strip().str.lower() == "confirmado"]
+    ev = ev.dropna(subset=["fator"])
+    return ev[["acao", "data_ex", "fator"]].astype({"fator": float})
 
 
 def ajustar_por_eventos(painel: dict[str, pd.DataFrame], eventos: pd.DataFrame) -> dict[str, pd.DataFrame]:
@@ -192,15 +196,21 @@ def baixar_cdi(inicio: str = "01/01/2017", fim: str = "31/12/2024", destino="dad
 
 
 def ler_cdi(caminho="dados/brutos/cdi.csv", calendario: Optional[pd.DatetimeIndex] = None) -> pd.Series:
-    """Taxa diária do CDI em fração (ex.: 0,000245) indexada pelo calendário da B3.
+    """Taxa do CDI em fração (ex.: 0,000245) por pregão da B3.
 
-    Dia do calendário sem CDI publicado recebe 0 (caixa não rende) e é avisado.
+    O CDI corre em todo dia útil bancário, inclusive dias sem pregão (31/12, feriados só da B3).
+    Por isso a taxa de cada pregão t acumula os dias de CDI no intervalo (pregão anterior, t]:
+    o caixa parado nesses dias rende o mesmo que o CDI oficial.
     """
     df = pd.read_csv(caminho, parse_dates=["data"])
-    s = (df.set_index("data")["cdi_pct_dia"] / 100.0).rename("cdi")
-    if calendario is not None:
-        faltam = calendario.difference(s.index)
-        if len(faltam):
-            print(f"Aviso: {len(faltam)} pregões sem CDI publicado (rendem 0). Ex.: {list(faltam[:3].date)}")
-        s = s.reindex(calendario).fillna(0.0)
-    return s
+    s = (df.set_index("data")["cdi_pct_dia"] / 100.0).rename("cdi").sort_index()
+    if calendario is None:
+        return s
+    cal = pd.DatetimeIndex(calendario)
+    # cada dia de CDI vai para o primeiro pregão >= ele
+    pos = cal.searchsorted(s.index, side="left")
+    dentro = pos < len(cal)
+    fator = (1 + s[dentro]).groupby(cal[pos[dentro]]).prod()
+    taxa = (fator - 1).reindex(cal).fillna(0.0).rename("cdi")
+    taxa.index.name = "data"
+    return taxa
