@@ -1,0 +1,178 @@
+"""Gera os votos do ARIMA (versão automática do grupo) para as ações e trimestres pedidos.
+
+Uso (o menu do ícone já chama assim):
+    python gerar_votos_arima.py --piloto            # 2 ações x 2018 (mede tempo e valida)
+    python gerar_votos_arima.py                     # todas as 50 ações, 2018-2024
+    python gerar_votos_arima.py --acoes PETR4 VALE3 --anos 2018 2019
+
+Regras (config/parametros.yaml e especificação):
+  - preços de fechamento AJUSTADOS pelos eventos confirmados (dados/eventos.csv);
+  - treino = 6 meses antes do início do trimestre; ordem (p,d,q) escolhida só com o treino;
+  - a cada pregão, reajusta com todos os fechamentos até t e prevê t+1;
+  - voto emitido em t = sinal(previsão[t+1] - fechamento[t])  (delta = 0).
+
+Retomável: cada (ação, trimestre) vira um arquivo em dados/sinais/arima/<AÇÃO>/<ANO>T<n>.csv.
+Se o computador desligar, rode de novo: o que já foi feito é pulado.
+No fim, junta tudo em dados/sinais/votos_ARIMA.csv (formato do contrato de entrada).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")       # 1 thread por processo: o paralelismo é entre tarefas
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+
+RAIZ = Path(__file__).parent
+sys.path.insert(0, str(RAIZ / "src"))
+sys.path.insert(0, str(RAIZ / "adaptadores" / "arima"))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+SAIDA = RAIZ / "dados" / "sinais" / "arima"
+PAINEL = RAIZ / "dados" / "processados" / "fechamento_ajustado.pkl"
+
+
+def preparar_painel() -> pd.DataFrame:
+    """Fechamentos ajustados (data x ação). Reaproveita o arquivo se os eventos não mudaram."""
+    from homero.dados import ACOES, ajustar_por_eventos, calendario_b3, ler_cotahist_pasta, ler_eventos, montar_painel
+    eventos_csv = RAIZ / "dados" / "eventos.csv"
+    if PAINEL.exists() and PAINEL.stat().st_mtime > eventos_csv.stat().st_mtime:
+        return pd.read_pickle(PAINEL)
+    print("Lendo COTAHIST e aplicando os eventos confirmados (só na primeira vez)...")
+    bruto = ler_cotahist_pasta(RAIZ / "dados" / "brutos", ACOES)
+    painel = montar_painel(bruto, calendario_b3(bruto))
+    fech = ajustar_por_eventos(painel, ler_eventos(eventos_csv))["fechamento"]
+    PAINEL.parent.mkdir(parents=True, exist_ok=True)
+    fech.to_pickle(PAINEL)
+    return fech
+
+
+def _limites(ano: int, tri: int):
+    ini = pd.Timestamp(ano, 3 * (tri - 1) + 1, 1)
+    fim = ini + pd.offsets.QuarterEnd(0)
+    treino_fim = ini - pd.Timedelta(days=1)
+    treino_ini = treino_fim - pd.DateOffset(months=6)
+    return treino_ini, treino_fim, ini, fim
+
+
+def tarefa(acao: str, ano: int, tri: int, serie: pd.Series) -> dict:
+    """Uma (ação, trimestre): escolhe a ordem no treino e gera as previsões diárias do trimestre."""
+    from arima_grupo import escolher_ordem, prever_um_passo
+    arq = SAIDA / acao / f"{ano}T{tri}.csv"
+    t0 = time.time()
+    treino_ini, treino_fim, ini, fim = _limites(ano, tri)
+    s = serie.dropna()
+    treino = s.loc[treino_ini:treino_fim]
+    teste = s.loc[ini:fim]
+    if len(treino) < 30 or len(teste) < 1:
+        arq.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(columns=["data", "acao", "modelo", "voto", "previsao", "fechamento", "ordem", "camada"]).to_csv(arq, index=False)
+        return {"acao": acao, "tri": f"{ano}T{tri}", "n": 0, "seg": 0.0, "obs": "sem dados suficientes"}
+    ordem, camada = escolher_ordem(treino.to_numpy(float))
+    hist = pd.concat([treino, teste])
+    x = hist.to_numpy(float)
+    n_tr = len(treino)
+    linhas = []
+    for i in range(len(teste)):
+        base = x[: n_tr + i]                       # tudo até a véspera do dia previsto
+        prev = prever_um_passo(base, ordem)
+        data_emissao = hist.index[n_tr + i - 1]    # o voto é emitido após o fechamento deste dia
+        fech_t = base[-1]
+        voto = int(np.sign(prev - fech_t))
+        linhas.append({"data": data_emissao.date(), "acao": acao, "modelo": "ARIMA", "voto": voto,
+                       "previsao": round(prev, 6), "fechamento": round(fech_t, 6),
+                       "ordem": f"{ordem[0]}{ordem[1]}{ordem[2]}", "camada": camada})
+    arq.parent.mkdir(parents=True, exist_ok=True)
+    tmp = arq.with_suffix(".tmp")
+    pd.DataFrame(linhas).to_csv(tmp, index=False)
+    tmp.replace(arq)                               # grava de forma atômica: nunca fica arquivo pela metade
+    return {"acao": acao, "tri": f"{ano}T{tri}", "n": len(linhas), "seg": time.time() - t0,
+            "obs": f"ordem {ordem} camada {camada}"}
+
+
+def juntar() -> pd.DataFrame:
+    partes = [pd.read_csv(f) for f in sorted(SAIDA.glob("*/*.csv"))]
+    partes = [p for p in partes if len(p)]
+    if not partes:
+        return pd.DataFrame()
+    v = pd.concat(partes, ignore_index=True).sort_values(["acao", "data"])
+    v = v.drop_duplicates(["acao", "data"], keep="last")
+    v[["data", "acao", "modelo", "voto", "previsao"]].to_csv(RAIZ / "dados" / "sinais" / "votos_ARIMA.csv", index=False)
+    return v
+
+
+def acerto(v: pd.DataFrame, fech: pd.DataFrame) -> pd.DataFrame:
+    """Acerto de direção: sinal(previsão - fech[t]) vs sinal(fech[t+1] - fech[t])."""
+    out = []
+    for acao, g in v.groupby("acao"):
+        s = fech[acao].dropna()
+        prox = s.shift(-1)
+        d = pd.to_datetime(g["data"])
+        real = np.sign(prox.reindex(d).to_numpy() - s.reindex(d).to_numpy())
+        ok = ~np.isnan(real)
+        out.append({"acao": acao, "dias": int(ok.sum()),
+                    "acerto_%": round(100 * float((g["voto"].to_numpy()[ok] == real[ok]).mean()), 1),
+                    "alta_%": round(100 * float((g["voto"] == 1).mean()), 1),
+                    "estavel_%": round(100 * float((g["voto"] == 0).mean()), 1),
+                    "baixa_%": round(100 * float((g["voto"] == -1).mean()), 1)})
+    return pd.DataFrame(out).set_index("acao")
+
+
+def main():
+    from homero.dados import ACOES
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--piloto", action="store_true", help="2 ações x 2018, para medir tempo e validar")
+    ap.add_argument("--acoes", nargs="*", default=None)
+    ap.add_argument("--anos", nargs="*", type=int, default=list(range(2018, 2025)))
+    ap.add_argument("--processos", type=int, default=max(1, (os.cpu_count() or 2) - 2))
+    a = ap.parse_args()
+    acoes = ["PETR4", "WEGE3"] if a.piloto else (a.acoes or ACOES)
+    anos = [2018] if a.piloto else a.anos
+
+    fech = preparar_painel()
+    tarefas = [(ac, ano, tri) for ac in acoes for ano in anos for tri in (1, 2, 3, 4)
+               if not (SAIDA / ac / f"{ano}T{tri}.csv").exists()]
+    total = len(acoes) * len(anos) * 4
+    print(f"\n{total} tarefas (ação x trimestre); já feitas: {total - len(tarefas)}; faltam: {len(tarefas)}")
+    print(f"Usando {a.processos} processos. Pode minimizar esta janela; NÃO feche.\n")
+    t0 = time.time()
+    feitas = 0
+    with ProcessPoolExecutor(max_workers=a.processos) as ex:
+        futs = {ex.submit(tarefa, ac, ano, tri, fech[ac]): (ac, ano, tri) for ac, ano, tri in tarefas}
+        for f in as_completed(futs):
+            feitas += 1
+            try:
+                r = f.result()
+                msg = f"{r['acao']:7s} {r['tri']}  {r['n']:3d} votos  {r['seg']:6.1f}s  {r['obs']}"
+            except Exception as e:  # noqa: BLE001
+                ac, ano, tri = futs[f]
+                msg = f"{ac:7s} {ano}T{tri}  ERRO: {e}"
+            dec = time.time() - t0
+            resta = dec / feitas * (len(tarefas) - feitas)
+            print(f"[{feitas:4d}/{len(tarefas)}] {msg}   | decorrido {dec/60:5.1f} min, faltam ~{resta/3600:4.1f} h", flush=True)
+
+    v = juntar()
+    if v.empty:
+        print("Nenhum voto gerado.")
+        return
+    print(f"\nVotos gravados em dados/sinais/votos_ARIMA.csv ({len(v)} linhas).")
+    ac = acerto(v[v.acao.isin(acoes)], fech)
+    print("\nAcerto de direção (sem o filtro do comitê; referência do TCC do Nascimento: 46,9%):")
+    print(ac.to_string())
+    print(f"\nMédia: {ac['acerto_%'].mean():.1f}%")
+    if a.piloto:
+        n_tarefas = len(ACOES) * 7 * 4
+        seg = (time.time() - t0) / max(1, len(tarefas))
+        print(f"\nTEMPO: {seg:.0f} s por tarefa com {a.processos} processos em paralelo."
+              f" Estimativa para as 50 ações x 2018-2024 ({n_tarefas} tarefas): ~{seg * n_tarefas / 3600:.1f} h")
+
+
+if __name__ == "__main__":
+    main()

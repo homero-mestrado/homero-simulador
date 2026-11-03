@@ -7,3 +7,5 @@ dados/brutos/*
 !dados/brutos/.gitkeep
 resultados/*
 !resultados/.gitkeep
+dados/processados/*.pkl
+dados/sinais/arima/

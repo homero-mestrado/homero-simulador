@@ -71,7 +71,9 @@ echo   1 - Ver os cenarios A, B e C (simulador x gabarito)
 echo   2 - Rodar todos os testes automaticos
 echo   3 - Preparar os dados (COTAHIST, CDI e saltos de preco)
 echo   4 - Conferir os eventos com o Yahoo Finance
-echo   5 - Abrir a pasta do projeto no VS Code
+echo   5 - ARIMA: teste-piloto (2 acoes, 2018 - cerca de 5 min)
+echo   6 - ARIMA: rodada completa (50 acoes, 2018-2024 - horas; retomavel)
+echo   7 - Abrir a pasta do projeto no VS Code
 echo   0 - Sair
 echo.
 set "op="
@@ -81,7 +83,9 @@ if "%op%"=="1" ( "%VPY%" mostrar_cenarios.py & pause & goto menu )
 if "%op%"=="2" ( "%VPY%" -m pytest -v & pause & goto menu )
 if "%op%"=="3" ( "%VPY%" preparar_dados.py & pause & goto menu )
 if "%op%"=="4" ( "%VPY%" conferir_yahoo.py & pause & goto menu )
-if "%op%"=="5" (
+if "%op%"=="5" ( "%VPY%" gerar_votos_arima.py --piloto & pause & goto menu )
+if "%op%"=="6" ( "%VPY%" gerar_votos_arima.py & pause & goto menu )
+if "%op%"=="7" (
     where code >nul 2>&1 && ( code . ) || ( echo. & echo  VS Code nao encontrado. Baixe em https://code.visualstudio.com & start "" "https://code.visualstudio.com/" & pause )
     goto menu
 )
