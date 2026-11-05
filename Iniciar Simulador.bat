@@ -32,22 +32,25 @@ if not defined PY (
 )
 
 rem ---------- 2. Preparar o ambiente ----------
-set "VPY=.venv\Scripts\python.exe"
+rem  O ambiente fica FORA da pasta Mestrado (em AppData), para nao ir para o
+rem  Google Drive nem para o backup: sao milhares de arquivos recriaveis.
+set "VENV=%LOCALAPPDATA%\homero-simulador\venv"
+set "VPY=%VENV%\Scripts\python.exe"
 if exist "%VPY%" (
-    "%VPY%" -c "import sys, numpy; assert sys.version_info[:2] in ((3,12),(3,13))" >nul 2>&1
+    "%VPY%" -c "import sys, numpy, statsmodels; assert sys.version_info[:2] in ((3,12),(3,13))" >nul 2>&1
     if errorlevel 1 (
         echo.
         echo  O ambiente anterior esta incompleto. Recriando...
-        rmdir /s /q .venv
+        rmdir /s /q "%VENV%"
     )
 )
 if not exist "%VPY%" (
     echo.
     echo  Preparando o ambiente com %PY%. Isso leva alguns minutos...
-    %PY% -m venv .venv
+    %PY% -m venv "%VENV%"
     "%VPY%" -m pip install --upgrade pip
     "%VPY%" -m pip install -e . pytest
-    "%VPY%" -c "import numpy" >nul 2>&1
+    "%VPY%" -c "import numpy, statsmodels" >nul 2>&1
     if errorlevel 1 (
         echo.
         echo  A instalacao das bibliotecas falhou. Mande um print desta janela para o Claude.
@@ -57,6 +60,12 @@ if not exist "%VPY%" (
     echo.
     echo  Ambiente pronto!
     timeout /t 2 >nul
+)
+rem  Apaga o ambiente antigo que ficava dentro da pasta do projeto
+if exist ".venv\" (
+    echo  Removendo o ambiente antigo .venv da pasta do projeto...
+    rmdir /s /q ".venv" 2>nul
+    if exist ".venv\" echo  Nao consegui apagar .venv agora ^(o Drive pode estar usando^). Apague a pasta manualmente depois.
 )
 
 rem ---------- 3. Menu ----------
@@ -72,8 +81,10 @@ echo   2 - Rodar todos os testes automaticos
 echo   3 - Preparar os dados (COTAHIST, CDI e saltos de preco)
 echo   4 - Conferir os eventos com o Yahoo Finance
 echo   5 - ARIMA: teste-piloto (2 acoes, 2018 - cerca de 5 min)
-echo   6 - ARIMA: rodada completa (50 acoes, 2018-2024 - horas; retomavel)
-echo   7 - Abrir a pasta do projeto no VS Code
+echo   6 - ARIMA: rodada completa (47 acoes, 2018-2024 - horas; retomavel)
+echo   7 - Simulacao completa com os votos reais (relatorio no navegador)
+echo   8 - Simulacao DEMONSTRACAO (ARIMA real + modelos que faltam aleatorios)
+echo   9 - Abrir a pasta do projeto no VS Code
 echo   0 - Sair
 echo.
 set "op="
@@ -85,7 +96,9 @@ if "%op%"=="3" ( "%VPY%" preparar_dados.py & pause & goto menu )
 if "%op%"=="4" ( "%VPY%" conferir_yahoo.py & pause & goto menu )
 if "%op%"=="5" ( "%VPY%" gerar_votos_arima.py --piloto & pause & goto menu )
 if "%op%"=="6" ( "%VPY%" gerar_votos_arima.py & pause & goto menu )
-if "%op%"=="7" (
+if "%op%"=="7" ( "%VPY%" rodar_simulacao.py & pause & goto menu )
+if "%op%"=="8" ( "%VPY%" rodar_simulacao.py --demonstracao & pause & goto menu )
+if "%op%"=="9" (
     where code >nul 2>&1 && ( code . ) || ( echo. & echo  VS Code nao encontrado. Baixe em https://code.visualstudio.com & start "" "https://code.visualstudio.com/" & pause )
     goto menu
 )

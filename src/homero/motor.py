@@ -24,6 +24,8 @@ import numpy as np
 
 from .comite import ALTA, BAIXA, ESTAVEL, VETO
 
+SEM_SINAL = "sem_sinal"   # dia sem voto de nenhum modelo: nenhuma ordem (diferente de veto)
+
 ESTRATEGIAS = ("BH", "E1", "E2", "E3", "E4")
 MODOS_EXECUCAO = ("mesmo_fechamento", "abertura_seguinte", "fechamento_seguinte")
 
@@ -78,6 +80,9 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
     fora = qtd <= 1e-12
     if estrategia == "BH":
         return ("compra", caixa) if (t == 0 and fora) else None
+
+    if isinstance(decisao, str) and decisao == SEM_SINAL:
+        return None
 
     if decisao is VETO or decisao == BAIXA:
         return None if fora else ("vende",)

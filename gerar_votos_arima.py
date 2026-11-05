@@ -126,7 +126,7 @@ def acerto(v: pd.DataFrame, fech: pd.DataFrame) -> pd.DataFrame:
 
 
 def main():
-    from homero.dados import ACOES
+    from homero.dados import UNIVERSO as ACOES      # as 47 ações do grupo (VALE3, CSAN3, PETR4 só se pedidas)
     ap = argparse.ArgumentParser()
     ap.add_argument("--piloto", action="store_true", help="2 ações x 2018, para medir tempo e validar")
     ap.add_argument("--acoes", nargs="*", default=None)
@@ -171,7 +171,7 @@ def main():
         n_tarefas = len(ACOES) * 7 * 4
         seg = (time.time() - t0) / max(1, len(tarefas))
         print(f"\nTEMPO: {seg:.0f} s por tarefa com {a.processos} processos em paralelo."
-              f" Estimativa para as 50 ações x 2018-2024 ({n_tarefas} tarefas): ~{seg * n_tarefas / 3600:.1f} h")
+              f" Estimativa para as 47 ações x 2018-2024 ({n_tarefas} tarefas): ~{seg * n_tarefas / 3600:.1f} h")
 
 
 if __name__ == "__main__":

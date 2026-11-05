@@ -2,40 +2,65 @@
 
 Dissertação de mestrado (PPGMC/UESC): *Análise de estratégias de investimentos com suporte de previsões de mercado: um estudo com ações da B3.*
 
-## Estado atual
+## Como usar
 
-| Módulo | Arquivo | Situação |
-|---|---|---|
-| 3. Comitê | `src/homero/comite.py` | ✅ pronto e testado |
-| 4. Motor de uma fatia | `src/homero/motor.py` | ✅ pronto, reproduz os cenários A, B e C (30/30) |
-| Cenários hipotéticos | `src/homero/cenarios.py` | ✅ gabarito da seção 5.3 |
-| 1. Dados (COTAHIST, CDI) | `src/homero/dados.py` | ⏳ |
-| 2. Sinais (contrato de entrada) | `src/homero/sinais.py` | ⏳ |
-| 5. Carteira | `src/homero/carteira.py` | ⏳ |
-| 6. Walk-Forward | `src/homero/walkforward.py` | ⏳ |
-| 7. Controles | `src/homero/controles.py` | ⏳ |
-| 8. Métricas e testes | `src/homero/metricas.py` | ⏳ |
-| 9. Relatórios e painel | `app/painel.py` | ⏳ |
+Dois cliques em **Iniciar Simulador.bat**. O menu:
+
+| Opção | O que faz |
+|---|---|
+| 1 | Cenários A, B e C da qualificação: simulador × gabarito (deve dar 30 de 30) |
+| 2 | Todos os testes automáticos |
+| 3 | Prepara os dados: lê o COTAHIST, confere a cobertura, baixa o CDI, lista saltos de preço |
+| 4 | Confere os eventos societários com o Yahoo Finance |
+| 5 | ARIMA: teste-piloto (2 ações, 2018) |
+| 6 | ARIMA: rodada completa (47 ações, 2018–2024; retomável) |
+| 7 | Simulação completa com os votos reais → relatório HTML no navegador |
+| 8 | Simulação DEMONSTRAÇÃO: ARIMA real + modelos que faltam com votos aleatórios |
+
+## Fluxo
+
+```
+COTAHIST + eventos.csv + CDI ──► dados.py (preços ajustados, calendário único)
+                                     │
+ARIMA (Python) ─┐                    │
+Markov (PHP) ───┼─► dados/sinais/votos_<MODELO>.csv ──► sinais.py (comitê em lote: H e veto)
+HMM ────────────┘                                            │
+                                                             ▼
+                         motor.py (E1–E4 e B&H numa fatia: abertura t+1, custos, CDI, alvo/stop)
+                                                             │
+                         carteira.py (5 grupos, pesos iguais, rebalanceamento anual,
+                                      deslistadas → CDI, Walk-Forward do k da E4)
+                                                             │
+                         metricas.py (Sharpe, MDD, CVaR, acerto e cobertura) ──► relatório HTML
+```
 
 ## Contrato de entrada (como cada modelo entrega seus votos)
 
 Um CSV por modelo em `dados/sinais/`, por exemplo `votos_ARIMA.csv`:
 
 ```
-data,acao,modelo,voto,previsao
-2019-01-02,PETR4,ARIMA,1,23.41
+data,acao,modelo,voto
+2019-01-02,PETR4,ARIMA,1
 ```
 
 - `data` = pregão **t** em que o voto foi emitido (após o fechamento de t, usando só dados até t);
-- `voto` ∈ {1, 0, -1} para o pregão t+1; `previsao` é opcional.
+- `voto` ∈ {1, 0, -1} para o pregão t+1.
 
-O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e HMM só precisam exportar esse formato.
+O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e HMM só precisam gravar esse formato.
 
-## Como rodar os testes
+## Estado
 
-```
-pip install -e ".[dev]"
-pytest
-```
+| Módulo | Arquivo | Situação |
+|---|---|---|
+| 1. Dados (COTAHIST, CDI, eventos) | `src/homero/dados.py` | ✅ 48 eventos confirmados |
+| 2. Sinais e comitê em lote | `src/homero/sinais.py` | ✅ igual ao comitê unitário nas 81 combinações |
+| 3. Comitê | `src/homero/comite.py` | ✅ |
+| 4. Motor de uma fatia | `src/homero/motor.py` | ✅ cenários A, B, C: 30/30 |
+| 5–6. Carteira e Walk-Forward | `src/homero/carteira.py` | ✅ (rebalanceamento anual em caixa: a validar) |
+| 7. Controles | B&H, CDI, exposição fixa | ✅ · filtro aleatório ⏳ |
+| 8. Métricas | `src/homero/metricas.py` | ✅ · testes estatísticos ⏳ |
+| Votos ARIMA | `gerar_votos_arima.py` + `adaptadores/arima/` | ✅ |
+| Votos Markov / HMM | — | ⏳ aguardando regras do grupo |
 
+Universo: 47 ações (lista do código `ic_markov` do grupo). VALE3, CSAN3 e PETR4 aguardam confirmação.
 Parâmetros fixados antes de rodar: `config/parametros.yaml`.

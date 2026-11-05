@@ -23,15 +23,18 @@ from urllib.request import urlopen
 import numpy as np
 import pandas as pd
 
-# Universo provisório (seção 2 do documento de contexto) — confirmar com a orientadora.
+# Universo do grupo: lista de web/mean_2009-2019.csv do ic_markov (47 ações, mesma da dissertação de Ndoubabe).
+# VALE3, CSAN3 e PETR4 tinham sido apenas INFERIDAS na qualificação: ficam fora até a orientadora confirmar.
 GRUPOS = {
     "IEE": ["CMIG4", "COCE5", "CPFE3", "CPLE6", "CESP6", "ENBR3", "ENGI11", "EQTL3", "TRPL4"],
     "IFNC": ["BBAS3", "BBDC3", "BBDC4", "CIEL3", "ITSA4", "ITUB3", "ITUB4", "PSSA3", "SANB11", "SULA11"],
     "IMOB": ["BRML3", "CYRE3", "DIRR3", "EVEN3", "EZTC3", "IGTA3", "JHSF3", "MRVE3", "MULT3", "TRIS3"],
     "ICON": ["ALPA4", "BRFS3", "BTOW3", "FLRY3", "HYPE3", "LAME3", "LAME4", "LREN3", "ODPV3", "RENT3"],
-    "INDX": ["BRKM5", "CSAN3", "CSNA3", "GGBR4", "GOAU4", "JBSS3", "MRFG3", "PETR4", "SMTO3", "VALE3", "WEGE3"],
+    "INDX": ["BRKM5", "CSNA3", "GGBR4", "GOAU4", "JBSS3", "MRFG3", "SMTO3", "WEGE3"],
 }
-ACOES = [a for lista in GRUPOS.values() for a in lista]
+A_CONFIRMAR = ["VALE3", "CSAN3", "PETR4"]
+UNIVERSO = [a for lista in GRUPOS.values() for a in lista]          # 47 ações usadas na simulação
+ACOES = UNIVERSO + A_CONFIRMAR                                      # lidas do COTAHIST (inclui as 3 a confirmar)
 
 # Layout oficial do registro tipo 01 (posições 1-based, inclusivas)
 _CAMPOS = {
