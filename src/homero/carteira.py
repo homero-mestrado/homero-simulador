@@ -182,6 +182,34 @@ def walk_forward_e4(anos_teste: list, ano_ini_calib: int, decisao: pd.DataFrame,
             pd.DataFrame(escolhas))
 
 
+def rodar_acao(acao: str, anos: list, estrategia: str, decisao: pd.DataFrame, m: Mercado, cfg: ConfigMotor,
+               k_por_ano: dict | None = None, capital: float = 1.0) -> dict:
+    """Uma ação sozinha, com todo o capital, ano a ano (o patrimônio passa de um ano para o outro).
+
+    Mesmas regras da carteira: cada ano recomeça em caixa; ano em que a ação não negocia fica no CDI.
+    k_por_ano: k da E4 em cada ano (o mesmo escolhido pelo Walk-Forward da carteira).
+    """
+    cap = capital
+    partes, caps, ordens, pos, dias_tot = [], [], 0, 0, 0
+    for ano in anos:
+        dias = m.fechamento.index[m.fechamento.index.year == ano]
+        c = replace(cfg, k=k_por_ano[ano]) if (k_por_ano and ano in k_por_ano) else cfg
+        r = simular_fatia_ano(acao, dias, cap, estrategia, decisao, m, c)
+        if r is None:
+            patr = pd.Series(cap * np.cumprod((1 + m.cdi.loc[dias]).to_numpy()), index=dias)
+        else:
+            patr, n_ord, dpos = r
+            ordens += n_ord
+            pos += dpos
+        dias_tot += len(dias)
+        partes.append(patr)
+        caps.append(cap)
+        cap = float(patr.iloc[-1])
+    ret = pd.concat([_ret_ano(p, c) for p, c in zip(partes, caps)])
+    return {"retornos": ret, "patrimonio": pd.concat(partes), "ordens": ordens,
+            "exposicao": pos / dias_tot if dias_tot else 0.0}
+
+
 def exposicao_fixa(ret_bh: pd.Series, cdi: pd.Series, w: float) -> pd.Series:
     """Controle: mistura constante de w em ações (B&H) e 1-w no CDI, rebalanceada todo dia."""
     return w * ret_bh + (1 - w) * cdi.reindex(ret_bh.index).fillna(0.0)

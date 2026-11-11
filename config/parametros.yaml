@@ -19,8 +19,19 @@ dados:
   eventos: dados/eventos.csv     # só linhas com status = confirmado
 
 voto_arima:
-  regra: "sinal(previsao[t+1] - fechamento[t])"   # decidido em 01/11/2026
-  delta: 0.0                                       # versão automática do ARIMA usa limiar 0
+  # 09/11/2026: a saída do ARIMA é usada como o código do grupo a gera (sem mudar o código):
+  # tendência prevista de arima_auto/core/metrics.py, linhas 55-57 (previsão de hoje -> previsão de amanhã).
+  regra: "sinal((previsao[t+1] - previsao[t]) / previsao[t])"   # antes (01/11): sinal(previsao[t+1] - fechamento[t])
+  delta: 0.0                                       # limiar 0, como no grupo
+  treino: 6_Meses                                  # o único intervalo ativo no config.py do grupo
+
+votos_markov:
+  # 09/11/2026: só a previsão de 3 estados do actionSegundaordem (MainController.php), sem heurísticas.
+  cmtd1: "$t1_max (1ª ordem)"
+  cmtd2: "$t_max (2ª ordem, pesos λ pelo simplex do grupo)"
+  janela_meses: 12                                 # escolhido por Homero em 09/11/2026
+  consulta: anual                                  # início 01/01, final 31/12 de cada ano
+  precos: ajustados                                # mesmos preços do ARIMA; o banco do grupo usa brutos
 
 execucao:
   principal: abertura_seguinte

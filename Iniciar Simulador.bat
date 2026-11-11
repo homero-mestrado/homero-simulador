@@ -82,6 +82,7 @@ echo   3 - Preparar os dados (COTAHIST, CDI e saltos de preco)
 echo   4 - Conferir os eventos com o Yahoo Finance
 echo   5 - ARIMA: teste-piloto (2 acoes, 2018 - cerca de 5 min)
 echo   6 - ARIMA: rodada completa (47 acoes, 2018-2024 - horas; retomavel)
+echo   M - MARKOV: votos de 1a e 2a ordem (47 acoes, 2018-2024 - poucos minutos)
 echo   7 - Simulacao completa com os votos reais (relatorio no navegador)
 echo   8 - Simulacao DEMONSTRACAO (ARIMA real + modelos que faltam aleatorios)
 echo   9 - Abrir a pasta do projeto no VS Code
@@ -96,6 +97,7 @@ if "%op%"=="3" ( "%VPY%" preparar_dados.py & pause & goto menu )
 if "%op%"=="4" ( "%VPY%" conferir_yahoo.py & pause & goto menu )
 if "%op%"=="5" ( "%VPY%" gerar_votos_arima.py --piloto & pause & goto menu )
 if "%op%"=="6" ( "%VPY%" gerar_votos_arima.py & pause & goto menu )
+if /i "%op%"=="M" ( "%VPY%" gerar_votos_markov.py & pause & goto menu )
 if "%op%"=="7" ( "%VPY%" rodar_simulacao.py & pause & goto menu )
 if "%op%"=="8" ( "%VPY%" rodar_simulacao.py --demonstracao & pause & goto menu )
 if "%op%"=="9" (

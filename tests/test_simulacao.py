@@ -73,3 +73,12 @@ def test_acerto_ignora_vetos():
     a = acerto_cobertura(dec, fe)
     assert a["dias_operados"] == 3 and a["acerto_%"] == pytest.approx(100 * 2 / 3)
     assert a["cobertura_%"] == pytest.approx(75.0)
+
+
+def test_acao_sozinha_tudo_vetado_rende_cdi():
+    from homero.carteira import rodar_acao
+    m = _mercado({"A": np.linspace(10, 20, 300)})
+    veto = pd.DataFrame(CODIGO_VETO, index=m.fechamento.index, columns=["A"], dtype=float)
+    r = rodar_acao("A", [2020], "E1", veto, m, ConfigMotor(capital=1.0))
+    assert (1 + r["retornos"]).prod() == pytest.approx((1 + m.cdi).prod(), rel=1e-9)
+    assert r["ordens"] == 0

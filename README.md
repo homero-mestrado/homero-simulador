@@ -13,7 +13,8 @@ Dois cliques em **Iniciar Simulador.bat**. O menu:
 | 3 | Prepara os dados: lê o COTAHIST, confere a cobertura, baixa o CDI, lista saltos de preço |
 | 4 | Confere os eventos societários com o Yahoo Finance |
 | 5 | ARIMA: teste-piloto (2 ações, 2018) |
-| 6 | ARIMA: rodada completa (47 ações, 2018–2024; retomável) |
+| 6 | ARIMA: rodada completa (47 ações, 2018–2024; retomável). Se já estiver completa, só refaz o arquivo de votos |
+| M | Markov: votos de 1ª ordem (CMTD1) e 2ª ordem (CMTD2), 47 ações, 2018–2024 (poucos minutos) |
 | 7 | Simulação completa com os votos reais → relatório HTML no navegador |
 | 8 | Simulação DEMONSTRAÇÃO: ARIMA real + modelos que faltam com votos aleatórios |
 
@@ -23,7 +24,7 @@ Dois cliques em **Iniciar Simulador.bat**. O menu:
 COTAHIST + eventos.csv + CDI ──► dados.py (preços ajustados, calendário único)
                                      │
 ARIMA (Python) ─┐                    │
-Markov (PHP) ───┼─► dados/sinais/votos_<MODELO>.csv ──► sinais.py (comitê em lote: H e veto)
+Markov (Python)─┼─► dados/sinais/votos_<MODELO>.csv ──► sinais.py (comitê em lote: H e veto)
 HMM ────────────┘                                            │
                                                              ▼
                          motor.py (E1–E4 e B&H numa fatia: abertura t+1, custos, CDI, alvo/stop)
@@ -60,7 +61,8 @@ O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e HMM só preci
 | 7. Controles | B&H, CDI, exposição fixa | ✅ · filtro aleatório ⏳ |
 | 8. Métricas | `src/homero/metricas.py` | ✅ · testes estatísticos ⏳ |
 | Votos ARIMA | `gerar_votos_arima.py` + `adaptadores/arima/` | ✅ |
-| Votos Markov / HMM | — | ⏳ aguardando regras do grupo |
+| Votos Markov 1ª e 2ª ordem | `gerar_votos_markov.py` + `adaptadores/markov/` | ✅ reprodução do `actionSegundaordem` (simplex conferido com a biblioteca PHP) |
+| Votos HMM | — | ⏳ |
 
 Universo: 47 ações (lista do código `ic_markov` do grupo). VALE3, CSAN3 e PETR4 aguardam confirmação.
 Parâmetros fixados antes de rodar: `config/parametros.yaml`.

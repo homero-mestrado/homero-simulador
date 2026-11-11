@@ -2,14 +2,18 @@
 
 Uso (o menu do ícone já chama assim):
     python gerar_votos_arima.py --piloto            # 2 ações x 2018 (mede tempo e valida)
-    python gerar_votos_arima.py                     # todas as 50 ações, 2018-2024
+    python gerar_votos_arima.py                     # as 47 ações, 2018-2024
     python gerar_votos_arima.py --acoes PETR4 VALE3 --anos 2018 2019
 
 Regras (config/parametros.yaml e especificação):
   - preços de fechamento AJUSTADOS pelos eventos confirmados (dados/eventos.csv);
   - treino = 6 meses antes do início do trimestre; ordem (p,d,q) escolhida só com o treino;
   - a cada pregão, reajusta com todos os fechamentos até t e prevê t+1;
-  - voto emitido em t = sinal(previsão[t+1] - fechamento[t])  (delta = 0).
+  - voto = a TENDÊNCIA PREVISTA, exatamente como o código do grupo a define
+    (arima_auto/core/metrics.py, linhas 55-57: direção de forecasts[i-1] para forecasts[i], limiar 0):
+        voto emitido em t = sinal(previsão[t+1] - previsão[t])
+    A previsão[t] foi feita em t-1, então o voto usa só dados até t. O 1º dia de cada trimestre
+    não tem previsão anterior do mesmo modelo: fica sem voto (como no código do grupo).
 
 Retomável: cada (ação, trimestre) vira um arquivo em dados/sinais/arima/<AÇÃO>/<ANO>T<n>.csv.
 Se o computador desligar, rode de novo: o que já foi feito é pulado.
@@ -85,7 +89,7 @@ def tarefa(acao: str, ano: int, tri: int, serie: pd.Series) -> dict:
         prev = prever_um_passo(base, ordem)
         data_emissao = hist.index[n_tr + i - 1]    # o voto é emitido após o fechamento deste dia
         fech_t = base[-1]
-        voto = int(np.sign(prev - fech_t))
+        voto = None                                # calculado na junção (_voto_do_grupo), a partir das previsões
         linhas.append({"data": data_emissao.date(), "acao": acao, "modelo": "ARIMA", "voto": voto,
                        "previsao": round(prev, 6), "fechamento": round(fech_t, 6),
                        "ordem": f"{ordem[0]}{ordem[1]}{ordem[2]}", "camada": camada})
@@ -97,9 +101,22 @@ def tarefa(acao: str, ano: int, tri: int, serie: pd.Series) -> dict:
             "obs": f"ordem {ordem} camada {camada}"}
 
 
+def _voto_do_grupo(p: pd.DataFrame) -> pd.DataFrame:
+    """Recalcula o voto de um trimestre a partir das previsões salvas: sinal(previsão[t+1] - previsão[t]).
+
+    Feito na junção para valer também para arquivos gerados antes desta regra (sem rodar 5 h de novo).
+    """
+    p = p.copy()
+    ant, atual = p["previsao"].shift(1), p["previsao"]
+    variacao = (atual - ant) / ant.where(ant != 0)           # get_trend_direction: (atual - anterior) / anterior
+    p["voto"] = np.sign(variacao).where(ant != 0, 0)         # anterior = 0 -> 'lateral', como no grupo
+    p.loc[ant.isna(), "voto"] = np.nan                       # 1º dia do trimestre: sem previsão anterior
+    return p.dropna(subset=["voto"]).astype({"voto": int})
+
+
 def juntar() -> pd.DataFrame:
     partes = [pd.read_csv(f) for f in sorted(SAIDA.glob("*/*.csv"))]
-    partes = [p for p in partes if len(p)]
+    partes = [_voto_do_grupo(p) for p in partes if len(p)]
     if not partes:
         return pd.DataFrame()
     v = pd.concat(partes, ignore_index=True).sort_values(["acao", "data"])
