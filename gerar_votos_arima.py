@@ -4,10 +4,12 @@ Uso (o menu do ícone já chama assim):
     python gerar_votos_arima.py --piloto            # 2 ações x 2018 (mede tempo e valida)
     python gerar_votos_arima.py                     # as 47 ações, 2018-2024
     python gerar_votos_arima.py --acoes PETR4 VALE3 --anos 2018 2019
+    python gerar_votos_arima.py --treino-meses 6    # janela antiga (6 meses), em pasta separada
 
 Regras (config/parametros.yaml e especificação):
   - preços de fechamento AJUSTADOS pelos eventos confirmados (dados/eventos.csv);
-  - treino = 6 meses antes do início do trimestre; ordem (p,d,q) escolhida só com o treino;
+  - treino = 12 meses antes do início do trimestre (25/11/2026: todas as técnicas com 12 meses;
+    a rodada antiga de 6 meses fica em dados/sinais/arima/ e votos_ARIMA_6m.csv); ordem (p,d,q) escolhida só com o treino;
   - a cada pregão, reajusta com todos os fechamentos até t e prevê t+1;
   - voto = a TENDÊNCIA PREVISTA, exatamente como o código do grupo a define
     (arima_auto/core/metrics.py, linhas 55-57: direção de forecasts[i-1] para forecasts[i], limiar 0):
@@ -39,7 +41,18 @@ sys.path.insert(0, str(RAIZ / "adaptadores" / "arima"))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-SAIDA = RAIZ / "dados" / "sinais" / "arima"
+SINAIS = RAIZ / "dados" / "sinais"
+SAIDA = SINAIS / "arima_12m"        # trocada em main() conforme --treino-meses
+MESES = 12
+
+
+def pastas(meses: int):
+    """Pasta dos arquivos por trimestre e arquivo final de votos para a janela pedida."""
+    if meses == 6:
+        return SINAIS / "arima", SINAIS / "votos_ARIMA_6m.csv"      # rodada antiga, preservada
+    if meses == 12:
+        return SINAIS / "arima_12m", SINAIS / "votos_ARIMA.csv"     # a oficial
+    return SINAIS / f"arima_{meses}m", SINAIS / f"votos_ARIMA_{meses}m.csv"
 PAINEL = RAIZ / "dados" / "processados" / "fechamento_ajustado.pkl"
 
 
@@ -58,20 +71,20 @@ def preparar_painel() -> pd.DataFrame:
     return fech
 
 
-def _limites(ano: int, tri: int):
+def _limites(ano: int, tri: int, meses: int = 12):
     ini = pd.Timestamp(ano, 3 * (tri - 1) + 1, 1)
     fim = ini + pd.offsets.QuarterEnd(0)
     treino_fim = ini - pd.Timedelta(days=1)
-    treino_ini = treino_fim - pd.DateOffset(months=6)
+    treino_ini = treino_fim - pd.DateOffset(months=meses)
     return treino_ini, treino_fim, ini, fim
 
 
-def tarefa(acao: str, ano: int, tri: int, serie: pd.Series) -> dict:
+def tarefa(acao: str, ano: int, tri: int, serie: pd.Series, meses: int = 12, saida: str | None = None) -> dict:
     """Uma (ação, trimestre): escolhe a ordem no treino e gera as previsões diárias do trimestre."""
     from arima_grupo import escolher_ordem, prever_um_passo
-    arq = SAIDA / acao / f"{ano}T{tri}.csv"
+    arq = (Path(saida) if saida else SAIDA) / acao / f"{ano}T{tri}.csv"
     t0 = time.time()
-    treino_ini, treino_fim, ini, fim = _limites(ano, tri)
+    treino_ini, treino_fim, ini, fim = _limites(ano, tri, meses)
     s = serie.dropna()
     treino = s.loc[treino_ini:treino_fim]
     teste = s.loc[ini:fim]
@@ -114,14 +127,15 @@ def _voto_do_grupo(p: pd.DataFrame) -> pd.DataFrame:
     return p.dropna(subset=["voto"]).astype({"voto": int})
 
 
-def juntar() -> pd.DataFrame:
-    partes = [pd.read_csv(f) for f in sorted(SAIDA.glob("*/*.csv"))]
+def juntar(meses: int = 12) -> pd.DataFrame:
+    pasta, destino = pastas(meses)
+    partes = [pd.read_csv(f) for f in sorted(pasta.glob("*/*.csv"))]
     partes = [_voto_do_grupo(p) for p in partes if len(p)]
     if not partes:
         return pd.DataFrame()
     v = pd.concat(partes, ignore_index=True).sort_values(["acao", "data"])
     v = v.drop_duplicates(["acao", "data"], keep="last")
-    v[["data", "acao", "modelo", "voto", "previsao"]].to_csv(RAIZ / "dados" / "sinais" / "votos_ARIMA.csv", index=False)
+    v[["data", "acao", "modelo", "voto", "previsao"]].to_csv(destino, index=False)
     return v
 
 
@@ -148,21 +162,27 @@ def main():
     ap.add_argument("--piloto", action="store_true", help="2 ações x 2018, para medir tempo e validar")
     ap.add_argument("--acoes", nargs="*", default=None)
     ap.add_argument("--anos", nargs="*", type=int, default=list(range(2018, 2025)))
+    ap.add_argument("--treino-meses", type=int, default=12, help="janela de treino (padrão 12)")
     ap.add_argument("--processos", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = ap.parse_args()
     acoes = ["PETR4", "WEGE3"] if a.piloto else (a.acoes or ACOES)
     anos = [2018] if a.piloto else a.anos
 
+    pasta, destino = pastas(a.treino_meses)
+    if a.treino_meses != 6 and (SINAIS / "arima").exists() and not pastas(6)[1].exists():
+        juntar(6)                                   # guarda a rodada antiga antes de votos_ARIMA.csv ser trocado
+        print("Rodada antiga (6 meses) preservada em dados/sinais/votos_ARIMA_6m.csv")
     fech = preparar_painel()
     tarefas = [(ac, ano, tri) for ac in acoes for ano in anos for tri in (1, 2, 3, 4)
-               if not (SAIDA / ac / f"{ano}T{tri}.csv").exists()]
+               if not (pasta / ac / f"{ano}T{tri}.csv").exists()]
     total = len(acoes) * len(anos) * 4
     print(f"\n{total} tarefas (ação x trimestre); já feitas: {total - len(tarefas)}; faltam: {len(tarefas)}")
+    print(f"Janela de treino: {a.treino_meses} meses -> {pasta.relative_to(RAIZ)}")
     print(f"Usando {a.processos} processos. Pode minimizar esta janela; NÃO feche.\n")
     t0 = time.time()
     feitas = 0
     with ProcessPoolExecutor(max_workers=a.processos) as ex:
-        futs = {ex.submit(tarefa, ac, ano, tri, fech[ac]): (ac, ano, tri) for ac, ano, tri in tarefas}
+        futs = {ex.submit(tarefa, ac, ano, tri, fech[ac], a.treino_meses, str(pasta)): (ac, ano, tri) for ac, ano, tri in tarefas}
         for f in as_completed(futs):
             feitas += 1
             try:
@@ -175,11 +195,11 @@ def main():
             resta = dec / feitas * (len(tarefas) - feitas)
             print(f"[{feitas:4d}/{len(tarefas)}] {msg}   | decorrido {dec/60:5.1f} min, faltam ~{resta/3600:4.1f} h", flush=True)
 
-    v = juntar()
+    v = juntar(a.treino_meses)
     if v.empty:
         print("Nenhum voto gerado.")
         return
-    print(f"\nVotos gravados em dados/sinais/votos_ARIMA.csv ({len(v)} linhas).")
+    print(f"\nVotos gravados em {destino.relative_to(RAIZ)} ({len(v)} linhas).")
     ac = acerto(v[v.acao.isin(acoes)], fech)
     print("\nAcerto de direção (sem o filtro do comitê; referência do TCC do Nascimento: 46,9%):")
     print(ac.to_string())

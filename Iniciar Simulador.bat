@@ -81,8 +81,10 @@ echo   2 - Rodar todos os testes automaticos
 echo   3 - Preparar os dados (COTAHIST, CDI e saltos de preco)
 echo   4 - Conferir os eventos com o Yahoo Finance
 echo   5 - ARIMA: teste-piloto (2 acoes, 2018 - cerca de 5 min)
-echo   6 - ARIMA: rodada completa (47 acoes, 2018-2024 - horas; retomavel)
+echo   6 - ARIMA: rodada completa, janela 12 meses (47 acoes, 2018-2024 - horas; retomavel)
 echo   M - MARKOV: votos de 1a e 2a ordem (47 acoes, 2018-2024 - poucos minutos)
+echo   P - LSTM: teste-piloto (1 acao, 1 ano - mede o tempo neste computador)
+echo   L - LSTM: votos (47 acoes, 2018-2024 - horas; retomavel)
 echo   7 - Simulacao completa com os votos reais (relatorio no navegador)
 echo   8 - Simulacao DEMONSTRACAO (ARIMA real + modelos que faltam aleatorios)
 echo   9 - Abrir a pasta do projeto no VS Code
@@ -98,6 +100,8 @@ if "%op%"=="4" ( "%VPY%" conferir_yahoo.py & pause & goto menu )
 if "%op%"=="5" ( "%VPY%" gerar_votos_arima.py --piloto & pause & goto menu )
 if "%op%"=="6" ( "%VPY%" gerar_votos_arima.py & pause & goto menu )
 if /i "%op%"=="M" ( "%VPY%" gerar_votos_markov.py & pause & goto menu )
+if /i "%op%"=="P" ( call :lstm_libs && "%VPY%" gerar_votos_lstm.py --piloto & pause & goto menu )
+if /i "%op%"=="L" ( call :lstm_libs && "%VPY%" gerar_votos_lstm.py & pause & goto menu )
 if "%op%"=="7" ( "%VPY%" rodar_simulacao.py & pause & goto menu )
 if "%op%"=="8" ( "%VPY%" rodar_simulacao.py --demonstracao & pause & goto menu )
 if "%op%"=="9" (
@@ -106,3 +110,18 @@ if "%op%"=="9" (
 )
 if "%op%"=="0" exit /b
 goto menu
+
+:lstm_libs
+rem  TensorFlow so e instalado na primeira vez que a LSTM e usada (download grande).
+"%VPY%" -c "import tensorflow, sklearn" >nul 2>&1
+if errorlevel 1 (
+    echo.
+    echo  Instalando TensorFlow e scikit-learn ^(so na primeira vez, alguns minutos^)...
+    "%VPY%" -m pip install tensorflow scikit-learn
+)
+"%VPY%" -c "import tensorflow, sklearn" >nul 2>&1
+if errorlevel 1 (
+    echo  A instalacao do TensorFlow falhou. Mande um print desta janela para o Claude.
+    exit /b 1
+)
+exit /b 0

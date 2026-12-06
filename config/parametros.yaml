@@ -6,7 +6,7 @@ periodo:
   teste: [2019, 2020, 2021, 2022, 2023, 2024]
 
 comite:
-  modelos: [ARIMA, CMTD1, CMTD2, HMM]
+  modelos: [ARIMA, CMTD1, CMTD2, LSTM]   # 25/11/2026: HMM retirado, LSTM incluída
   tau: 0.9                 # maioria de 3 de 4; empate 2-2 = veto
   tau_sensibilidade: [0.5] # unanimidade
   # Plano B (3 modelos): com 3 votos, a maioria 2-1 tem H = 0,918 > 0,9.
@@ -23,7 +23,8 @@ voto_arima:
   # tendência prevista de arima_auto/core/metrics.py, linhas 55-57 (previsão de hoje -> previsão de amanhã).
   regra: "sinal((previsao[t+1] - previsao[t]) / previsao[t])"   # antes (01/11): sinal(previsao[t+1] - fechamento[t])
   delta: 0.0                                       # limiar 0, como no grupo
-  treino: 6_Meses                                  # o único intervalo ativo no config.py do grupo
+  treino_meses: 12                                 # 25/11/2026 (reunião): todas as técnicas com 12 meses
+                                                   # antes: 6_Meses (rodada guardada em votos_ARIMA_6m.csv)
 
 votos_markov:
   # 09/11/2026: só a previsão de 3 estados do actionSegundaordem (MainController.php), sem heurísticas.
@@ -32,6 +33,17 @@ votos_markov:
   janela_meses: 12                                 # escolhido por Homero em 09/11/2026
   consulta: anual                                  # início 01/01, final 31/12 de cada ano
   precos: ajustados                                # mesmos preços do ARIMA; o banco do grupo usa brutos
+
+votos_lstm:
+  # 06/12/2026: lstm_meses.py do grupo, reproduzido para gravar a previsão de cada pregão.
+  look_back: 5                 # escolhido por Homero em 06/12/2026
+  treino_meses: 12             # o ano anterior inteiro (caso "1y" do original)
+  dias_bloco: 30               # retreina a cada ~1 mês de pregões (como o caso "3m")
+  ultimo_bloco_parcial: true   # prevê também o fim do ano (o original descarta o bloco incompleto)
+  epocas_bloco: 10             # LSTM_BLOCK_EPOCHS do original
+  precos: ajustados
+  alinhamento: "voto emitido em t (rótulo t+1 -> t+2) entra com data t+1"
+  semente: 12345               # e modo determinístico ligado
 
 execucao:
   principal: abertura_seguinte

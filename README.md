@@ -15,6 +15,8 @@ Dois cliques em **Iniciar Simulador.bat**. O menu:
 | 5 | ARIMA: teste-piloto (2 ações, 2018) |
 | 6 | ARIMA: rodada completa (47 ações, 2018–2024; retomável). Se já estiver completa, só refaz o arquivo de votos |
 | M | Markov: votos de 1ª ordem (CMTD1) e 2ª ordem (CMTD2), 47 ações, 2018–2024 (poucos minutos) |
+| P | LSTM: teste-piloto (WEGE3 × 2021) — mede o tempo e instala o TensorFlow na primeira vez |
+| L | LSTM: votos, 47 ações, 2018–2024 (horas só com CPU; retomável) |
 | 7 | Simulação completa com os votos reais → relatório HTML no navegador |
 | 8 | Simulação DEMONSTRAÇÃO: ARIMA real + modelos que faltam com votos aleatórios |
 
@@ -47,7 +49,7 @@ data,acao,modelo,voto
 - `data` = pregão **t** em que o voto foi emitido (após o fechamento de t, usando só dados até t);
 - `voto` ∈ {1, 0, -1} para o pregão t+1.
 
-O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e HMM só precisam gravar esse formato.
+O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e LSTM (Python) só precisam gravar esse formato.
 
 ## Estado
 
@@ -62,6 +64,7 @@ O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e HMM só preci
 | 8. Métricas | `src/homero/metricas.py` | ✅ · testes estatísticos ⏳ |
 | Votos ARIMA | `gerar_votos_arima.py` + `adaptadores/arima/` | ✅ |
 | Votos Markov 1ª e 2ª ordem | `gerar_votos_markov.py` + `adaptadores/markov/` | ✅ reprodução do `actionSegundaordem` (simplex conferido com a biblioteca PHP) |
+| Votos LSTM | `gerar_votos_lstm.py` + `adaptadores/lstm/` | ✅ reprodução do `lstm_meses.py` (treino 12 meses, blocos de 30 pregões, look_back 5, voto de t entra em t+1) |
 | Votos HMM | — | ⏳ |
 
 Universo: 47 ações (lista do código `ic_markov` do grupo). VALE3, CSAN3 e PETR4 aguardam confirmação.

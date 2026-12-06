@@ -7,6 +7,7 @@ dependencies = ["numpy", "pandas", "scipy", "statsmodels", "pyyaml"]
 
 [project.optional-dependencies]
 dev = ["pytest", "jupyter", "streamlit", "matplotlib"]
+lstm = ["tensorflow", "scikit-learn"]
 
 [build-system]
 requires = ["setuptools>=61.0"]

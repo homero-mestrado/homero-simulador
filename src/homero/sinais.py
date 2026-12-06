@@ -23,8 +23,11 @@ def ler_votos(pasta="dados/sinais", modelos: Optional[Iterable[str]] = None) -> 
     arquivos = sorted(Path(pasta).glob("votos_*.csv"))
     partes = []
     for a in arquivos:
+        nome = a.stem[len("votos_"):]
         df = pd.read_csv(a, usecols=["data", "acao", "modelo", "voto"], parse_dates=["data"])
-        partes.append(df)
+        # Só vale o arquivo votos_<MODELO>.csv do próprio modelo. Variantes guardadas para comparação
+        # (ex.: votos_ARIMA_6m.csv, com modelo = ARIMA) ficam de fora e não se misturam com a oficial.
+        partes.append(df[df.modelo == nome])
     if not partes:
         return pd.DataFrame(columns=["data", "acao", "modelo", "voto"])
     v = pd.concat(partes, ignore_index=True)
