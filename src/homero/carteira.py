@@ -30,6 +30,7 @@ class Mercado:
     fechamento: pd.DataFrame     # data x ação (ajustado)
     cdi: pd.Series               # taxa por pregão (fração)
     grupos: dict                 # grupo -> lista de ações
+    unanime: pd.DataFrame | None = None   # data x ação: True se todos os modelos votaram igual (E5)
 
 
 def _decisoes_motor(col: pd.Series) -> list:
@@ -229,7 +230,9 @@ def _trecho_ano(acao: str, dias: pd.DatetimeIndex, estado: dict, estrategia: str
     dec = _decisoes_motor(decisao.loc[dn, acao]) if acao in decisao else [SEM_SINAL] * len(dn)
     res = simular_fatia(m.fechamento.loc[dn, acao].to_numpy(), dec, estrategia, cfg,
                         abertura=m.abertura.loc[dn, acao].fillna(m.fechamento.loc[dn, acao]).to_numpy(),
-                        cdi_diario=cdi_neg, estado=estado, final=final)
+                        cdi_diario=cdi_neg, estado=estado, final=final,
+                        unanime=(m.unanime.loc[dn, acao].to_numpy() if m.unanime is not None and acao in m.unanime
+                                 else None))
     est = dict(res.estado_final)
     patr = pd.Series(res.patrimonio, index=dn).reindex(dias)
     fim = dias.get_loc(dn[-1])

@@ -32,3 +32,23 @@ def test_posicao_atravessa_o_ano():
     dec = pd.DataFrame(1.0, index=m.fechamento.index, columns=["A", "B", "C"])     # sempre alta
     r = simular_continuo([2019, 2020, 2021], "E1", dec, m, ConfigMotor(custo=0.0), grupos={"g": ["A"]}, capital=100.0)
     assert r["ordens"] == 2                                # compra no início, vende só no fim de 2021
+
+
+def test_versao_m_segura_no_veto():
+    from homero.comite import VETO
+    from homero.motor import _decidir_ordem
+    # comprada (qtd > 0) e veto: E1 vende, E1M segura
+    assert _decidir_ordem("E1", VETO, 10, 0, 100, 100, 5, -1) == ("vende",)
+    assert _decidir_ordem("E1M", VETO, 10, 0, 100, 100, 5, -1) is None
+    # fora e veto: nenhuma das duas compra
+    assert _decidir_ordem("E3M", VETO, 0, 100, 100, 100, 5, -1) is None
+
+
+def test_novas_e2_e3_e5():
+    from homero.comite import ALTA, BAIXA, VETO
+    from homero.motor import _decidir_ordem
+    assert _decidir_ordem("E2", ALTA, 0, 100, 100, 100, 1, -1) == ("compra", 50.0)          # só metade
+    assert _decidir_ordem("E3", BAIXA, 5, 0, 100, 100, 1, -1, ruins=1) is None               # 1º dia: segura
+    assert _decidir_ordem("E3", VETO, 5, 0, 100, 100, 1, -1, ruins=2) == ("vende",)          # 2º dia: vende
+    assert _decidir_ordem("E5", ALTA, 0, 100, 100, 100, 1, -1, unanime=False) == ("compra", 50.0)
+    assert _decidir_ordem("E5", ALTA, 5, 50, 100, 100, 1, -1, unanime=True) == ("compra", 50.0)  # completa

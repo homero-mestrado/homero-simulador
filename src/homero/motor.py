@@ -26,7 +26,18 @@ from .comite import ALTA, BAIXA, ESTAVEL, VETO
 
 SEM_SINAL = "sem_sinal"   # dia sem voto de nenhum modelo: nenhuma ordem (diferente de veto)
 
-ESTRATEGIAS = ("BH", "E1", "E2", "E3", "E4")
+# Estratégias (07/12/2026). Votos e comitê intactos; o que muda é só o que cada estratégia faz:
+#   E1  Estrita: compra na alta (se fora); vende na baixa ou no veto.
+#   E2  Restrição de caixa: como a E1, mas investe só e2_fracao (50%) da fatia; o resto fica no CDI.
+#   E3  Ampliada: compra na alta ou estabilidade; só vende depois de e3_confirmacao (2) dias seguidos
+#       de baixa ou veto.
+#   E4  Realização de lucro: compra na alta ou estabilidade; vende na baixa, no veto e no alvo/stop.
+#   E5  Proporcional à concordância: alta com 4 de 4 votos -> 100% da fatia investida; alta com
+#       3 de 4 -> e5_fracao_maioria (50%); vende na baixa ou no veto.
+#   Sufixo M: a mesma estratégia, mas no VETO segura a posição (não vende nem compra).
+#   E2v1/E3v1: regras antigas da E2/E3 (tabela 4.5), mantidas só para os cenários de verificação.
+ATIVAS = ("E1", "E2", "E3", "E4", "E5", "E1M", "E2M", "E3M", "E4M", "E5M")   # ordem das tabelas
+ESTRATEGIAS = ("BH",) + ATIVAS + ("E2v1", "E3v1")
 MODOS_EXECUCAO = ("mesmo_fechamento", "abertura_seguinte", "fechamento_seguinte")
 
 
@@ -40,6 +51,9 @@ class ConfigMotor:
     e4_regra: str = "alvo_stop"           # "alvo_stop" (atual) ou "antiga" (vende se posição > aporte)
     descartar_compra_ultimo_dia: bool = True
     liquidar_no_fim: bool = True
+    e2_fracao: float = 0.5                # E2: parte da fatia que pode ser investida
+    e3_confirmacao: int = 2               # E3: dias seguidos de baixa/veto para vender
+    e5_fracao_maioria: float = 0.5        # E5: parte investida quando a alta é por 3 de 4 votos
 
 
 @dataclass
@@ -76,8 +90,14 @@ def _sigma20(fechamento: np.ndarray, t_exec: int) -> float:
 
 
 def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimonio: float,
-                   aporte: float, t: int, bloqueio_reentrada: int):
-    """Regra de cada estratégia (tabela 4.5). Retorna None, ("vende",) ou ("compra", valor)."""
+                   aporte: float, t: int, bloqueio_reentrada: int, ruins: int = 0, unanime: bool = False,
+                   cfg: "ConfigMotor | None" = None):
+    """Regra de cada estratégia. Retorna None, ("vende",) ou ("compra", valor).
+
+    ruins   : dias seguidos (incluindo hoje) com baixa ou veto (E3)
+    unanime : a decisão de hoje teve os 4 votos iguais (E5)
+    """
+    cfg = cfg or ConfigMotor()
     fora = qtd <= 1e-12
     if estrategia == "BH":
         # compra no início de cada trecho o caixa que houver: no 1º ano é tudo; nos seguintes, só o
@@ -87,22 +107,47 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
     if isinstance(decisao, str) and decisao == SEM_SINAL:
         return None
 
+    if estrategia.endswith("M"):
+        if decisao is VETO:
+            return None                                       # técnicas divergem: segura como está
+        estrategia = estrategia[:-1]
+
+    if estrategia == "E3":                                    # venda só confirmada
+        if decisao is VETO or decisao == BAIXA:
+            return ("vende",) if (not fora and ruins >= cfg.e3_confirmacao) else None
+        if decisao in (ALTA, ESTAVEL) and fora:
+            return ("compra", caixa)
+        return None
+
     if decisao is VETO or decisao == BAIXA:
         return None if fora else ("vende",)
+
+    if estrategia == "E2":
+        if decisao == ALTA and fora:
+            return ("compra", cfg.e2_fracao * patrimonio)     # o resto da fatia fica no CDI
+        return None
+
+    if estrategia == "E5":
+        if decisao == ALTA:
+            frac = 1.0 if unanime else cfg.e5_fracao_maioria
+            falta = frac * patrimonio - (patrimonio - caixa)  # quanto falta investir para chegar à fração
+            if falta > 0.01 * patrimonio and caixa > 1e-9:
+                return ("compra", min(falta, caixa))
+        return None
 
     if estrategia == "E1":
         if decisao == ALTA and fora:
             return ("compra", caixa)
         return None
 
-    if estrategia == "E2":
+    if estrategia == "E2v1":
         if decisao == ALTA and caixa > 1e-9:
             return ("compra", caixa)                          # todo o caixa da fatia
         if decisao == ESTAVEL and fora and patrimonio > aporte + 1e-9:
             return ("compra", patrimonio - aporte)            # só o excedente
         return None
 
-    if estrategia in ("E3", "E4"):
+    if estrategia in ("E3v1", "E4"):
         if t <= bloqueio_reentrada:                           # E4: reentrada só com sinal de dia posterior
             return None
         if decisao in (ALTA, ESTAVEL) and fora:
@@ -115,7 +160,7 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
 def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: str,
                   cfg: ConfigMotor = ConfigMotor(), abertura: Optional[Sequence[float]] = None,
                   cdi_diario: Optional[Sequence[float]] = None, estado: Optional[dict] = None,
-                  final: bool = True) -> ResultadoFatia:
+                  final: bool = True, unanime: Optional[Sequence[bool]] = None) -> ResultadoFatia:
     """Simula uma estratégia numa fatia.
 
     fechamento : preços de fechamento por pregão
@@ -143,9 +188,12 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
     p0 = alvo = stop = None
     pendente = None
     bloqueio = -1
+    ruins = 0
     if estado:
         caixa, qtd = estado["caixa"], estado["qtd"]
         p0, alvo, stop, pendente = estado.get("p0"), estado.get("alvo"), estado.get("stop"), estado.get("pendente")
+        ruins = estado.get("ruins", 0)
+    segura_veto = estrategia.endswith("M")
     custo_total = 0.0
     ordens = []
     patrimonio = np.zeros(n)
@@ -161,7 +209,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
             caixa -= valor
             custo_total += valor * c
             p0 = preco
-            if estrategia == "E4" and cfg.e4_regra == "alvo_stop":
+            if estrategia in ("E4", "E4M") and cfg.e4_regra == "alvo_stop":
                 sig = cfg.sigma_fixo if cfg.sigma_fixo is not None else _sigma20(fech, t)
                 alvo, stop = p0 * (1 + cfg.k * sig), p0 * (1 - cfg.k * sig)
             ordens.append((t, "compra", preco, valor, motivo))
@@ -189,7 +237,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
 
         # 3) fechamento: regras de saída da E4
         ordem = None
-        if estrategia == "E4" and qtd > 1e-12:
+        if estrategia in ("E4", "E4M") and qtd > 1e-12:
             if cfg.e4_regra == "alvo_stop" and (fech[t] >= alvo or fech[t] <= stop):
                 ordem = ("vende", "alvo" if fech[t] >= alvo else "stop")
                 bloqueio = t
@@ -198,9 +246,15 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
                 bloqueio = t
 
         # 4) sinal do comitê -> estratégia
+        d = decisoes[t]
+        if d == BAIXA or (d is VETO and not segura_veto):
+            ruins += 1
+        elif not (d is VETO or (isinstance(d, str) and d == SEM_SINAL)):
+            ruins = 0
         if ordem is None:
             patr = caixa + qtd * fech[t]
-            o = _decidir_ordem(estrategia, decisoes[t], qtd, caixa, patr, aporte, t, bloqueio)
+            o = _decidir_ordem(estrategia, d, qtd, caixa, patr, aporte, t, bloqueio, ruins,
+                               bool(unanime[t]) if unanime is not None else False, cfg)
             if o is not None:
                 ordem = o if o[0] == "compra" else ("vende", "sinal")
 
@@ -222,4 +276,4 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
                           custo_total=custo_total, dias_posicionado=dias_pos, ordens=ordens,
                           patrimonio_inicial=cfg.capital,
                           estado_final={"caixa": caixa, "qtd": qtd, "p0": p0, "alvo": alvo, "stop": stop,
-                                        "pendente": pendente})
+                                        "pendente": pendente, "ruins": ruins})

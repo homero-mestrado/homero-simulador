@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .motor import ATIVAS
 from .carteira import Mercado, rodar_acao
 from .graficos import GRAFICO_CSS, GRAFICO_JS, NOMES, dados_grafico
 from .metricas import acerto_cobertura, resumo_retornos
@@ -68,11 +69,11 @@ def _uma_acao(a, g, m, decisao, paineis, dec_mod, anos, dias, teste, cfg, cfg0, 
     dias = dias[dias.year.isin(anos)]
     teste = teste & m.fechamento.index.year.isin(anos)
     res, bruto = {}, {}
-    for e in ("BH", "E1", "E2", "E3", "E4"):
-        k = k_por_ano if e == "E4" else None
+    for e in ("BH",) + ATIVAS:
+        k = k_por_ano if e in ("E4", "E4M") else None
         res[e] = rodar_acao(a, anos, e, decisao, m, cfg, k)
         bruto[e] = rodar_acao(a, anos, e, decisao, m, cfg0, k)["retornos"]
-    series = {e: res[e]["retornos"] for e in ("E1", "E2", "E3", "E4", "BH")}
+    series = {e: res[e]["retornos"] for e in ATIVAS + ("BH",)}
     series["CDI"] = m.cdi.reindex(series["BH"].index)
 
     linhas = []
@@ -112,7 +113,7 @@ def _uma_acao(a, g, m, decisao, paineis, dec_mod, anos, dias, teste, cfg, cfg0, 
     for mm in paineis:
         df[f"voto_{mm}"] = paineis[mm].reindex(dias)[a] if a in paineis[mm] else np.nan
     df["decisao_comite"] = decisao.reindex(dias)[a].replace({CODIGO_VETO: "veto"})
-    for e in ("E1", "E2", "E3", "E4", "BH"):
+    for e in ATIVAS + ("BH",):
         df[f"patrimonio_{e}"] = res[e]["patrimonio"].reindex(dias)
     df.index.name = "data"
     df.to_csv(pasta_csv / f"{a}.csv", sep=";", decimal=",")

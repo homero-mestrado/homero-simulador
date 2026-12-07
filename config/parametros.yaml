@@ -45,6 +45,13 @@ votos_lstm:
   alinhamento: "voto emitido em t (rótulo t+1 -> t+2) entra com data t+1"
   semente: 12345               # e modo determinístico ligado
 
+estrategias:
+  # 07/12/2026: E2 e E3 redefinidas para agir nos dias de alta/baixa/veto (o "estável" do comitê
+  # quase não ocorre); E5 nova; versões M seguram a posição no veto. Valores no motor (ConfigMotor).
+  e2_fracao: 0.5               # E2: investe no máximo 50% da fatia; o resto fica no CDI
+  e3_confirmacao: 2            # E3: só vende após 2 dias seguidos de baixa ou veto
+  e5_fracao_maioria: 0.5       # E5: alta com 3 de 4 votos investe 50%; com 4 de 4, 100%
+
 portfolios:
   # 25/11/2026: 3 portfólios aleatórios de 10 ações, sorteados entre as 47, pesos iguais.
   quantidade: 3

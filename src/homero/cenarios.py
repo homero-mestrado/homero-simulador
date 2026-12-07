@@ -66,7 +66,9 @@ def rodar(cenario: str, modo: str, estrategia: str, tau: float = 0.9):
     precos = [p for p, _ in dados]
     decisoes = [decidir(v, tau)[1] for _, v in dados]
     cfg = MODOS[modo]
-    liq = simular_fatia(precos, decisoes, estrategia, cfg)
-    bru = simular_fatia(precos, decisoes, estrategia, replace(cfg, custo=0.0))
+    # os cenários verificam as regras da tabela 4.5: E2 e E3 nas versões antigas (E2v1, E3v1)
+    est = {"E2": "E2v1", "E3": "E3v1"}.get(estrategia, estrategia)
+    liq = simular_fatia(precos, decisoes, est, cfg)
+    bru = simular_fatia(precos, decisoes, est, replace(cfg, custo=0.0))
     r_b, r_l = 100 * bru.retorno, 100 * liq.retorno
     return (r_b, r_l, r_b - r_l, liq.n_ordens, 100 * liq.mdd), liq

@@ -14,11 +14,18 @@ import json
 
 import pandas as pd
 
-NOMES = {"E1": "E1 · Estrita", "E2": "E2 · Restrição de caixa", "E3": "E3 · Ampliada",
-         "E4": "E4 · Realização de lucro", "BH": "Buy and Hold", "CDI": "CDI", "FIXA": "Exposição fixa (controle)"}
+NOMES = {"E1": "E1 · Estrita", "E2": "E2 · Restrição de caixa (50%)", "E3": "E3 · Ampliada (venda confirmada)",
+         "E4": "E4 · Realização de lucro",
+         "E1M": "E1M · Estrita, segura no veto", "E2M": "E2M · Restrição de caixa (50%), segura no veto",
+         "E3M": "E3M · Ampliada (venda confirmada), segura no veto", "E4M": "E4M · Realização de lucro, segura no veto",
+         "E5": "E5 · Proporcional à concordância", "E5M": "E5M · Proporcional à concordância, segura no veto",
+         "BH": "Buy and Hold", "CDI": "CDI", "FIXA": "Exposição fixa (controle)"}
+# versão M: mesma cor da estratégia de origem, tom mais escuro e traço interrompido
 CORES = {"E1": "#2a78d6", "E2": "#eb6834", "E3": "#1baf7a", "E4": "#eda100",
+         "E1M": "#174f94", "E2M": "#a8431b", "E3M": "#0f7350", "E4M": "#9c6a00",
+         "E5": "#8a5cd1", "E5M": "#5b3a99",
          "BH": "#52514e", "CDI": "#9a9893", "FIXA": "#9a9893"}
-TRACOS = {"CDI": "6 4", "FIXA": "2 3"}
+TRACOS = {"CDI": "6 4", "FIXA": "2 3", "E1M": "8 3", "E2M": "8 3", "E3M": "8 3", "E4M": "8 3", "E5M": "8 3"}
 
 
 def dados_grafico(series: dict, titulo: str, extra: tuple | None = None) -> dict:

@@ -13,8 +13,10 @@ import numpy as np
 import pandas as pd
 
 from .carteira import simular_continuo
+from .graficos import NOMES as NOMES_E
+from .motor import ATIVAS
 
-ESTRATEGIAS = ("E1", "E2", "E3", "E4", "BH")
+ESTRATEGIAS = ATIVAS + ("BH",)
 
 
 def sortear_portfolios(universo: list, n: int = 3, tamanho: int = 10, semente: int = 2026) -> dict:
@@ -39,7 +41,7 @@ def resumo_periodo(anual_pct: pd.Series) -> dict:
 
 
 def _uma(anos, e, decisao, m, cfg, cfg0, grupos, capital, k):
-    kk = k if e == "E4" else None
+    kk = k if e in ("E4", "E4M") else None
     liq = simular_continuo(anos, e, decisao, m, cfg, grupos=grupos, capital=capital, k_por_ano=kk)
     bru = simular_continuo(anos, e, decisao, m, cfg0, grupos=grupos, capital=capital, k_por_ano=kk)
     return liq, bru
@@ -90,8 +92,6 @@ def gerar(anos, decisao, m, cfg, cfg0, k_por_ano, universo, cfg_port: dict, capi
     return pd.DataFrame(R), pd.DataFrame(C), ports, S
 
 
-NOMES_E = {"E1": "E1 · Estrita", "E2": "E2 · Restrição de caixa", "E3": "E3 · Ampliada",
-           "E4": "E4 · Realização de lucro", "BH": "Buy and Hold"}
 
 
 def _fmt(x, dec=2):

@@ -40,11 +40,6 @@ import pandas as pd  # noqa: E402
 
 SINAIS = RAIZ / "dados" / "sinais"
 SAIDA = SINAIS / "lstm"
-
-
-def pasta_sinais(faixa: float) -> Path:
-    """Faixa 0 = versão oficial (dados/sinais); faixa > 0 = variante em dados/sinais/faixa_<x>/."""
-    return SINAIS if faixa <= 0 else SINAIS / f"faixa_{100 * faixa:g}"
 SEED = 12345
 _TF_PRONTO = False
 
@@ -85,7 +80,7 @@ def tarefa(acao: str, ano: int, serie: pd.Series, cfg: dict, pasta: str, threads
         return {"acao": acao, "ano": ano, "n": 0, "seg": 0.0, "obs": "sem dados suficientes"}
     prev = prever_ano(treino.to_numpy(float), val.to_numpy(float), look_back=cfg["look_back"],
                       dias_bloco=cfg["dias_bloco"], epocas_bloco=cfg["epocas_bloco"],
-                      ultimo_bloco_parcial=cfg["ultimo_bloco_parcial"], faixa=cfg.get("faixa", 0.0))
+                      ultimo_bloco_parcial=cfg["ultimo_bloco_parcial"])
     datas = list(treino.index) + list(val.index)
     linhas = [{"data": datas[r["alvo"]].date(), "acao": acao, "voto": CLASSE_PARA_VOTO[r["classe"]],
                "data_emissao": datas[r["fim_janela"]].date(), "classe": r["classe"],
@@ -141,14 +136,12 @@ def main():
     ap.add_argument("--piloto", action="store_true", help="WEGE3 x 2021, para medir o tempo")
     ap.add_argument("--acoes", nargs="*", default=None)
     ap.add_argument("--anos", nargs="*", type=int, default=list(range(2018, 2025)))
-    ap.add_argument("--faixa", type=float, default=0.0, help="faixa de estabilidade, ex. 0.005 = ±0,5%% (0 = original)")
     ap.add_argument("--processos", type=int, default=max(1, ((os.cpu_count() or 2) - 1) // 2))
     a = ap.parse_args()
     acoes = ["WEGE3"] if a.piloto else (a.acoes or UNIVERSO)
     anos = [2021] if a.piloto else a.anos
     cfg = ler_cfg()
-    cfg["faixa"] = a.faixa
-    base = pasta_sinais(a.faixa)
+    base = SINAIS
     pasta = base / "lstm"
     threads = max(1, ((os.cpu_count() or 2) - 1) // a.processos)
     fech = carregar_precos()
@@ -156,7 +149,7 @@ def main():
     total = len(acoes) * len(anos)
     print(f"\nLSTM | look_back {cfg['look_back']} | treino 12 meses | blocos de {cfg['dias_bloco']} pregões"
           f" | até {cfg['epocas_bloco']} épocas por bloco | CPU"
-          + (f" | estável = variação até ±{100 * a.faixa:g}%" if a.faixa > 0 else ""))
+          )
     print(f"{total} tarefas (ação x ano); já feitas: {total - len(tarefas)}; faltam: {len(tarefas)}")
     print(f"Usando {a.processos} processo(s) com {threads} thread(s) cada. Pode minimizar; NÃO feche.\n")
     t0 = time.time()

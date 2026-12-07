@@ -17,8 +17,6 @@ Dois cliques em **Iniciar Simulador.bat**. O menu:
 | M | Markov: votos de 1ª ordem (CMTD1) e 2ª ordem (CMTD2), 47 ações, 2018–2024 (poucos minutos) |
 | P | LSTM: teste-piloto (WEGE3 × 2021) — mede o tempo e instala o TensorFlow na primeira vez |
 | L | LSTM: votos, 47 ações, 2018–2024 (horas só com CPU; retomável) |
-| F | Variante com faixa: "estável" = variação de até ±0,5% (ARIMA reconverte as previsões, Markov refaz em minutos, LSTM retreina em horas); votos em `dados/sinais/faixa_0.5/` |
-| G | Simula a variante com faixa (relatórios com sufixo `_faixa_0.5`) |
 | 7 | Simulação completa com os votos reais → relatório HTML no navegador |
 | 8 | Simulação DEMONSTRAÇÃO: ARIMA real + modelos que faltam com votos aleatórios |
 
