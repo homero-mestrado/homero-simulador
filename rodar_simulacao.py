@@ -87,9 +87,9 @@ def main():
     cfg = ConfigMotor(capital=1.0, custo=custo, execucao="abertura_seguinte")
     cfg0 = ConfigMotor(capital=1.0, custo=0.0, execucao="abertura_seguinte")
 
-    print("Simulando BH, E1-E3, E5 e versões M (líquido e bruto) e E4/E4M com Walk-Forward...")
+    print("Simulando BH, E1-E3 e E5-E9 (líquido e bruto) e E4/E10 com Walk-Forward...")
     res, bruto = {}, {}
-    for e in ("BH", "E1", "E2", "E3", "E5", "E1M", "E2M", "E3M", "E5M"):
+    for e in ("BH", "E1", "E2", "E3", "E5", "E6", "E7", "E8", "E9"):
         res[e] = simular_continuo(anos_teste, e, decisao, m, cfg)
         bruto[e] = simular_continuo(anos_teste, e, decisao, m, cfg0)["retornos"]
     # E4: o k de cada ano vem do Walk-Forward (calibração ano a ano); a carteira roda contínua com esses k
@@ -99,9 +99,9 @@ def main():
     _, tab_k0 = walk_forward_e4(anos_teste, 2018, decisao, m, cfg0, grade_k)
     bruto["E4"] = simular_continuo(anos_teste, "E4", decisao, m, cfg0,
                                    k_por_ano=dict(zip(tab_k0["ano"], tab_k0["k_escolhido"])))["retornos"]
-    # E4M usa o mesmo k da E4 (não é calibrada de novo, para não escolher parâmetro olhando o resultado)
-    res["E4M"] = simular_continuo(anos_teste, "E4M", decisao, m, cfg, k_por_ano=k_por_ano)
-    bruto["E4M"] = simular_continuo(anos_teste, "E4M", decisao, m, cfg0,
+    # E10 usa o mesmo k da E4 (não é calibrada de novo, para não escolher parâmetro olhando o resultado)
+    res["E10"] = simular_continuo(anos_teste, "E10", decisao, m, cfg, k_por_ano=k_por_ano)
+    bruto["E10"] = simular_continuo(anos_teste, "E10", decisao, m, cfg0,
                                     k_por_ano=dict(zip(tab_k0["ano"], tab_k0["k_escolhido"])))["retornos"]
     cdi_r = m.cdi.reindex(res["BH"]["retornos"].index)
     series = {e: res[e]["retornos"] for e in ATIVAS + ("BH",)}
@@ -176,7 +176,7 @@ def main():
     rotulo = "Votos originais das quatro técnicas"
     descricao = (f"Comitê {'+'.join(usados)}, τ = {str(tau).replace('.', ',')}; votos intactos de cada técnica; "
                  "execução na abertura do pregão seguinte; custo 0,08% por ordem. "
-                 "versões M (E1M a E5M): a mesma estratégia, mas no veto segura a posição em vez de vender. E2 investe no máximo 50% da fatia; E3 só vende após 2 dias seguidos de baixa ou veto; E5 investe 100% com 4 de 4 votos em alta e 50% com 3 de 4")
+                 "E5 a E10 acrescentadas após os primeiros resultados; E6 a E10 = E1, E5, E2, E3 e E4 segurando a posição no veto. E2 investe no máximo 50% da fatia; E3 só vende após 2 dias seguidos de baixa ou veto; E5 investe 100% com 4 de 4 votos em alta e 50% com 3 de 4")
     pasta_int = out / "interface"
     interface.exportar(pasta_int, modo, rotulo, descricao, R, C, ports, S, m.cdi, anos_teste, resumo_mod)
     arq_int = interface.montar(pasta_int)

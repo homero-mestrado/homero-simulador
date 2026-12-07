@@ -47,7 +47,7 @@ votos_lstm:
 
 estrategias:
   # 07/12/2026: E2 e E3 redefinidas para agir nos dias de alta/baixa/veto (o "estável" do comitê
-  # quase não ocorre); E5 nova; versões M seguram a posição no veto. Valores no motor (ConfigMotor).
+  # quase não ocorre); E5 a E10 acrescentadas após os primeiros resultados (E6-E10 seguram a posição no veto). Valores no motor (ConfigMotor).
   e2_fracao: 0.5               # E2: investe no máximo 50% da fatia; o resto fica no CDI
   e3_confirmacao: 2            # E3: só vende após 2 dias seguidos de baixa ou veto
   e5_fracao_maioria: 0.5       # E5: alta com 3 de 4 votos investe 50%; com 4 de 4, 100%

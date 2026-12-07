@@ -37,11 +37,11 @@ def test_posicao_atravessa_o_ano():
 def test_versao_m_segura_no_veto():
     from homero.comite import VETO
     from homero.motor import _decidir_ordem
-    # comprada (qtd > 0) e veto: E1 vende, E1M segura
+    # comprada (qtd > 0) e veto: E1 vende, E6 (= E1 segurando no veto) segura
     assert _decidir_ordem("E1", VETO, 10, 0, 100, 100, 5, -1) == ("vende",)
-    assert _decidir_ordem("E1M", VETO, 10, 0, 100, 100, 5, -1) is None
+    assert _decidir_ordem("E6", VETO, 10, 0, 100, 100, 5, -1) is None
     # fora e veto: nenhuma das duas compra
-    assert _decidir_ordem("E3M", VETO, 0, 100, 100, 100, 5, -1) is None
+    assert _decidir_ordem("E9", VETO, 0, 100, 100, 100, 5, -1) is None
 
 
 def test_novas_e2_e3_e5():

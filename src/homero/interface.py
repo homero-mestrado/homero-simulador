@@ -15,7 +15,7 @@ import pandas as pd
 
 from .graficos import CORES, GRAFICO_CSS, GRAFICO_JS, NOMES
 
-ESTRATEGIAS = ("E1", "E2", "E3", "E4", "E5", "E1M", "E2M", "E3M", "E4M", "E5M", "BH")
+ESTRATEGIAS = ("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "BH")
 
 
 def _r(x, d=2):
@@ -63,7 +63,7 @@ def montar(pasta: Path) -> Path:
     # a variante com faixa de ±0,5% foi descartada (07/12/2026: as técnicas não podem ser alteradas)
     variantes = [json.loads(f.read_text(encoding="utf-8")) for f in sorted(pasta.glob("dados_*.json"))
                  if "faixa" not in f.name]
-    meta = {"nomes": NOMES, "cores": CORES}  # E?M: segura no veto
+    meta = {"nomes": NOMES, "cores": CORES}  # E6-E10: seguram no veto
     html = PAGINA.replace("/*CSS_GRAFICO*/", GRAFICO_CSS).replace("/*JS_GRAFICO*/", GRAFICO_JS)
     html = html.replace("/*DADOS*/", "const VARIANTES = " + json.dumps(variantes, ensure_ascii=False, separators=(",", ":"))
                         + ";\nconst META = " + json.dumps(meta, ensure_ascii=False) + ";")
@@ -135,7 +135,7 @@ footer{color:var(--tx3);font-size:12px;max-width:1240px;margin:0 auto;padding:0 
 /*DADOS*/
 /*JS_GRAFICO*/
 const $ = id => document.getElementById(id);
-const E = ["E1","E2","E3","E4","E5","E1M","E2M","E3M","E4M","E5M","BH"];
+const E = ["E1","E2","E3","E4","E5","E6","E7","E8","E9","E10","BH"];
 const st = {v:0, tipo:"carteira", alvo:null, e:"E1", base:0};
 const fmt = (x, d=2) => x == null ? "–" : x.toLocaleString("pt-BR", {minimumFractionDigits:d, maximumFractionDigits:d});
 const cls = x => x != null && x < 0 ? "neg" : "";
@@ -179,7 +179,7 @@ function desenhar(){
   const ids = E.concat(["CDI"]);
   criarGrafico($("graf"), {titulo: `Patrimônio líquido (base 100) · ${st.alvo}`, datas: v.semanas,
     series: ids.filter(k => A.serie[k]).map(k => ({id:k, nome:META.nomes[k]||k, cor:META.cores[k]||"#52514e",
-      traco: k==="CDI" ? "6 4" : (k.endsWith("M") ? "8 3" : ""), larg: k===st.e ? 2.8 : (k==="BH" ? 2.2 : 1.4), v: A.serie[k]})),
+      traco: k==="CDI" ? "6 4" : (["E6","E7","E8","E9","E10"].includes(k) ? "8 3" : ""), larg: k===st.e ? 2.8 : (k==="BH" ? 2.2 : 1.4), v: A.serie[k]})),
     nota: "Linha mais grossa: a estratégia em destaque. Pontos semanais (sexta-feira)."});
   // anual
   $("mAnual").textContent = (b ? "Bruto (sem custos)" : "Líquido de custos") + ". Patrimônio em 31/12 contra o de 31/12 do ano anterior; acumulado = todo o período; anualizado = média geométrica por ano.";

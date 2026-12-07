@@ -41,7 +41,7 @@ def resumo_periodo(anual_pct: pd.Series) -> dict:
 
 
 def _uma(anos, e, decisao, m, cfg, cfg0, grupos, capital, k):
-    kk = k if e in ("E4", "E4M") else None
+    kk = k if e in ("E4", "E10") else None
     liq = simular_continuo(anos, e, decisao, m, cfg, grupos=grupos, capital=capital, k_por_ano=kk)
     bru = simular_continuo(anos, e, decisao, m, cfg0, grupos=grupos, capital=capital, k_por_ano=kk)
     return liq, bru

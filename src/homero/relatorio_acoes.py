@@ -70,7 +70,7 @@ def _uma_acao(a, g, m, decisao, paineis, dec_mod, anos, dias, teste, cfg, cfg0, 
     teste = teste & m.fechamento.index.year.isin(anos)
     res, bruto = {}, {}
     for e in ("BH",) + ATIVAS:
-        k = k_por_ano if e in ("E4", "E4M") else None
+        k = k_por_ano if e in ("E4", "E10") else None
         res[e] = rodar_acao(a, anos, e, decisao, m, cfg, k)
         bruto[e] = rodar_acao(a, anos, e, decisao, m, cfg0, k)["retornos"]
     series = {e: res[e]["retornos"] for e in ATIVAS + ("BH",)}

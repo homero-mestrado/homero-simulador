@@ -34,9 +34,11 @@ SEM_SINAL = "sem_sinal"   # dia sem voto de nenhum modelo: nenhuma ordem (difere
 #   E4  Realização de lucro: compra na alta ou estabilidade; vende na baixa, no veto e no alvo/stop.
 #   E5  Proporcional à concordância: alta com 4 de 4 votos -> 100% da fatia investida; alta com
 #       3 de 4 -> e5_fracao_maioria (50%); vende na baixa ou no veto.
-#   Sufixo M: a mesma estratégia, mas no VETO segura a posição (não vende nem compra).
+#   E6 a E10 (acrescentadas depois dos primeiros resultados): a mesma regra de outra estratégia, mas no
+#   VETO segura a posição (não vende nem compra): E6 = E1, E7 = E5, E8 = E2, E9 = E3, E10 = E4.
 #   E2v1/E3v1: regras antigas da E2/E3 (tabela 4.5), mantidas só para os cenários de verificação.
-ATIVAS = ("E1", "E2", "E3", "E4", "E5", "E1M", "E2M", "E3M", "E4M", "E5M")   # ordem das tabelas
+ATIVAS = ("E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10")       # ordem das tabelas
+SEGURA_NO_VETO = {"E6": "E1", "E7": "E5", "E8": "E2", "E9": "E3", "E10": "E4"}  # estratégia -> regra de base
 ESTRATEGIAS = ("BH",) + ATIVAS + ("E2v1", "E3v1")
 MODOS_EXECUCAO = ("mesmo_fechamento", "abertura_seguinte", "fechamento_seguinte")
 
@@ -107,10 +109,10 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
     if isinstance(decisao, str) and decisao == SEM_SINAL:
         return None
 
-    if estrategia.endswith("M"):
+    if estrategia in SEGURA_NO_VETO:
         if decisao is VETO:
             return None                                       # técnicas divergem: segura como está
-        estrategia = estrategia[:-1]
+        estrategia = SEGURA_NO_VETO[estrategia]
 
     if estrategia == "E3":                                    # venda só confirmada
         if decisao is VETO or decisao == BAIXA:
@@ -193,7 +195,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
         caixa, qtd = estado["caixa"], estado["qtd"]
         p0, alvo, stop, pendente = estado.get("p0"), estado.get("alvo"), estado.get("stop"), estado.get("pendente")
         ruins = estado.get("ruins", 0)
-    segura_veto = estrategia.endswith("M")
+    segura_veto = estrategia in SEGURA_NO_VETO
     custo_total = 0.0
     ordens = []
     patrimonio = np.zeros(n)
@@ -209,7 +211,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
             caixa -= valor
             custo_total += valor * c
             p0 = preco
-            if estrategia in ("E4", "E4M") and cfg.e4_regra == "alvo_stop":
+            if estrategia in ("E4", "E10") and cfg.e4_regra == "alvo_stop":
                 sig = cfg.sigma_fixo if cfg.sigma_fixo is not None else _sigma20(fech, t)
                 alvo, stop = p0 * (1 + cfg.k * sig), p0 * (1 - cfg.k * sig)
             ordens.append((t, "compra", preco, valor, motivo))
@@ -237,7 +239,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
 
         # 3) fechamento: regras de saída da E4
         ordem = None
-        if estrategia in ("E4", "E4M") and qtd > 1e-12:
+        if estrategia in ("E4", "E10") and qtd > 1e-12:
             if cfg.e4_regra == "alvo_stop" and (fech[t] >= alvo or fech[t] <= stop):
                 ordem = ("vende", "alvo" if fech[t] >= alvo else "stop")
                 bloqueio = t
