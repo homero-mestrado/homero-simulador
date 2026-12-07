@@ -52,7 +52,7 @@ def carregar_precos(tipo: str) -> pd.DataFrame:
     return fech
 
 
-def tarefa(acao: str, ano: int, serie: pd.Series, meses: int, pasta: str) -> dict:
+def tarefa(acao: str, ano: int, serie: pd.Series, meses: int, pasta: str, faixa: float = 0.0) -> dict:
     from markov_grupo import prever_dia
     arq = Path(pasta) / acao / f"{ano}.csv"
     t0 = time.time()
@@ -70,7 +70,7 @@ def tarefa(acao: str, ano: int, serie: pd.Series, meses: int, pasta: str) -> dic
     linhas = []
     sem_solucao = 0
     for dia, preco in teste.items():
-        r = prever_dia(janela)                            # previsão para `dia`, emitida no último dia da janela
+        r = prever_dia(janela, faixa)                            # previsão para `dia`, emitida no último dia da janela
         sem_solucao += r["nota"] != "ok"
         linhas.append({"data": datas[-1].date(), "acao": acao, "dia_previsto": dia.date(), **r})
         janela = janela[1:] + [float(preco)]              # array_shift + array_push
@@ -82,7 +82,7 @@ def tarefa(acao: str, ano: int, serie: pd.Series, meses: int, pasta: str) -> dic
     return {"acao": acao, "ano": ano, "n": len(linhas), "seg": time.time() - t0, "obs": obs}
 
 
-def juntar(pasta: Path) -> pd.DataFrame:
+def juntar(pasta: Path, base: Path | None = None) -> pd.DataFrame:
     partes = [pd.read_csv(f) for f in sorted(pasta.glob("*/*.csv"))]
     partes = [p for p in partes if len(p)]
     if not partes:
@@ -90,7 +90,7 @@ def juntar(pasta: Path) -> pd.DataFrame:
     d = pd.concat(partes, ignore_index=True).sort_values(["acao", "data"])
     for modelo, col in (("CMTD1", "voto_cmtd1"), ("CMTD2", "voto_cmtd2")):
         v = d[["data", "acao"]].assign(modelo=modelo, voto=d[col].astype(int))
-        v.to_csv(RAIZ / "dados" / "sinais" / f"votos_{modelo}.csv", index=False)
+        v.to_csv((base or RAIZ / "dados" / "sinais") / f"votos_{modelo}.csv", index=False)
     return d
 
 
@@ -101,19 +101,25 @@ def main():
     ap.add_argument("--anos", nargs="*", type=int, default=list(range(2018, 2025)))
     ap.add_argument("--janela-meses", type=int, default=12)
     ap.add_argument("--precos", choices=["ajustados", "brutos"], default="ajustados")
+    ap.add_argument("--faixa", type=float, default=0.0, help="faixa de estabilidade, ex. 0.005 = ±0,5%% (0 = original)")
     ap.add_argument("--processos", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = ap.parse_args()
     acoes = a.acoes or UNIVERSO
     pasta = SAIDA if (a.janela_meses == 12 and a.precos == "ajustados") else \
         SAIDA.parent / f"markov_{a.janela_meses}m_{a.precos}"
+    base = None
+    if a.faixa > 0:                                  # variante com faixa: pasta própria, com os seus votos_*.csv
+        base = SAIDA.parent / f"faixa_{100 * a.faixa:g}"
+        pasta = base / "markov"
     fech = carregar_precos(a.precos)
     tarefas = [(ac, ano) for ac in acoes for ano in a.anos if not (pasta / ac / f"{ano}.csv").exists()]
     total = len(acoes) * len(a.anos)
-    print(f"\nMarkov 1ª e 2ª ordem | janela {a.janela_meses} meses | preços {a.precos}")
+    print(f"\nMarkov 1ª e 2ª ordem | janela {a.janela_meses} meses | preços {a.precos}"
+          + (f" | estável = variação até ±{100 * a.faixa:g}%" if a.faixa > 0 else ""))
     print(f"{total} tarefas (ação x ano); já feitas: {total - len(tarefas)}; faltam: {len(tarefas)}\n")
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=a.processos) as ex:
-        futs = {ex.submit(tarefa, ac, ano, fech[ac], a.janela_meses, str(pasta)): (ac, ano) for ac, ano in tarefas}
+        futs = {ex.submit(tarefa, ac, ano, fech[ac], a.janela_meses, str(pasta), a.faixa): (ac, ano) for ac, ano in tarefas}
         for k, f in enumerate(as_completed(futs), 1):
             try:
                 r = f.result()
@@ -122,14 +128,14 @@ def main():
                 ac, ano = futs[f]
                 msg = f"{ac:7s} {ano}  ERRO: {e}"
             print(f"[{k:4d}/{len(tarefas)}] {msg}   | {(time.time() - t0) / 60:4.1f} min", flush=True)
-    if pasta != SAIDA:
+    if pasta != SAIDA and base is None:
         print(f"\nResultados em {pasta} (variante: não substitui os votos principais).")
         return
-    d = juntar(pasta)
+    d = juntar(pasta, base)
     if d.empty:
         print("Nenhum voto gerado.")
         return
-    print(f"\nVotos gravados em dados/sinais/votos_CMTD1.csv e votos_CMTD2.csv ({len(d)} linhas cada).")
+    print(f"\nVotos gravados em {(base or SAIDA.parent).relative_to(RAIZ)}/votos_CMTD1.csv e votos_CMTD2.csv ({len(d)} linhas cada).")
     for col, nome in (("voto_cmtd1", "1ª ordem"), ("voto_cmtd2", "2ª ordem")):
         dist = d[col].value_counts(normalize=True).reindex([1, 0, -1]).fillna(0) * 100
         print(f"  {nome}: alta {dist[1]:.1f}% | estável {dist[0]:.1f}% | baixa {dist[-1]:.1f}%")

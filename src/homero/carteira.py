@@ -184,32 +184,136 @@ def walk_forward_e4(anos_teste: list, ano_ini_calib: int, decisao: pd.DataFrame,
 
 def rodar_acao(acao: str, anos: list, estrategia: str, decisao: pd.DataFrame, m: Mercado, cfg: ConfigMotor,
                k_por_ano: dict | None = None, capital: float = 1.0) -> dict:
-    """Uma ação sozinha, com todo o capital, ano a ano (o patrimônio passa de um ano para o outro).
+    """Uma ação sozinha, com todo o capital, sem vender na virada do ano (simulação contínua).
 
-    Mesmas regras da carteira: cada ano recomeça em caixa; ano em que a ação não negocia fica no CDI.
+    Se a ação sai da bolsa, o dinheiro fica no CDI dali em diante.
     k_por_ano: k da E4 em cada ano (o mesmo escolhido pelo Walk-Forward da carteira).
     """
-    cap = capital
-    partes, caps, ordens, pos, dias_tot = [], [], 0, 0, 0
-    for ano in anos:
-        dias = m.fechamento.index[m.fechamento.index.year == ano]
-        c = replace(cfg, k=k_por_ano[ano]) if (k_por_ano and ano in k_por_ano) else cfg
-        r = simular_fatia_ano(acao, dias, cap, estrategia, decisao, m, c)
-        if r is None:
-            patr = pd.Series(cap * np.cumprod((1 + m.cdi.loc[dias]).to_numpy()), index=dias)
-        else:
-            patr, n_ord, dpos = r
-            ordens += n_ord
-            pos += dpos
-        dias_tot += len(dias)
-        partes.append(patr)
-        caps.append(cap)
-        cap = float(patr.iloc[-1])
-    ret = pd.concat([_ret_ano(p, c) for p, c in zip(partes, caps)])
-    return {"retornos": ret, "patrimonio": pd.concat(partes), "ordens": ordens,
-            "exposicao": pos / dias_tot if dias_tot else 0.0}
+    return simular_continuo(anos, estrategia, decisao, m, cfg, grupos={"acao": [acao]}, capital=capital,
+                            k_por_ano=k_por_ano)
 
 
 def exposicao_fixa(ret_bh: pd.Series, cdi: pd.Series, w: float) -> pd.Series:
     """Controle: mistura constante de w em ações (B&H) e 1-w no CDI, rebalanceada todo dia."""
     return w * ret_bh + (1 - w) * cdi.reindex(ret_bh.index).fillna(0.0)
+
+
+# ---------------------------------------------------------------------------------------------
+# Simulação CONTÍNUA (decisão de 06/12/2026): nada é vendido na virada do ano.
+#   - Capital inicial: 5 grupos com o mesmo capital; dentro do grupo, partes iguais entre as ações.
+#   - As posições, o caixa e a ordem pendente de cada ação passam de um ano para o outro.
+#   - Ação que sai da bolsa: vendida no último fechamento; o dinheiro rende CDI até 31/12 e, no
+#     1º pregão do ano seguinte, é repartido em partes iguais entre as ações restantes do grupo
+#     (entra no caixa de cada uma e segue a regra da estratégia; no B&H é comprado na hora).
+#   - Resultado anual = patrimônio em 31/12 contra o de 31/12 do ano anterior (marcação a mercado).
+# ---------------------------------------------------------------------------------------------
+
+def _trecho_ano(acao: str, dias: pd.DatetimeIndex, estado: dict, estrategia: str, decisao: pd.DataFrame,
+                m: Mercado, cfg: ConfigMotor, final: bool):
+    """Uma ação num ano, continuando do estado anterior. Retorna (patrimônio diário, estado, ordens,
+    custo, dias posicionado)."""
+    f = m.fechamento.loc[dias, acao]
+    negociou = f.notna().to_numpy()
+    fator_cdi = (1 + m.cdi.loc[dias]).to_numpy()
+    if not negociou.any():                       # ano inteiro sem negócio: caixa rende CDI, posição parada
+        ult = m.fechamento.loc[:dias[0], acao].dropna()
+        preco = float(ult.iloc[-1]) if len(ult) else 0.0
+        caixa = estado["caixa"] * np.cumprod(fator_cdi)
+        patr = pd.Series(caixa + estado["qtd"] * preco, index=dias)
+        est = dict(estado, caixa=float(caixa[-1]))
+        return patr, est, 0, 0.0, 0
+    dn = dias[negociou]
+    grupo = np.cumsum(negociou[::-1])[::-1]
+    cdi_neg = pd.Series(fator_cdi).groupby(grupo).prod().sort_index(ascending=False).to_numpy() - 1
+    cdi_neg = cdi_neg[: len(dn)]
+    dec = _decisoes_motor(decisao.loc[dn, acao]) if acao in decisao else [SEM_SINAL] * len(dn)
+    res = simular_fatia(m.fechamento.loc[dn, acao].to_numpy(), dec, estrategia, cfg,
+                        abertura=m.abertura.loc[dn, acao].fillna(m.fechamento.loc[dn, acao]).to_numpy(),
+                        cdi_diario=cdi_neg, estado=estado, final=final)
+    est = dict(res.estado_final)
+    patr = pd.Series(res.patrimonio, index=dn).reindex(dias)
+    fim = dias.get_loc(dn[-1])
+    if fim < len(dias) - 1:                       # dias depois do último negócio (saída da bolsa)
+        cresc = np.cumprod(fator_cdi[fim + 1:])
+        preco = float(f.iloc[fim])
+        patr.iloc[fim + 1:] = est["caixa"] * cresc + est["qtd"] * preco
+        est["caixa"] = float(est["caixa"] * cresc[-1])
+    return patr, est, res.n_ordens, res.custo_total, res.dias_posicionado
+
+
+def simular_continuo(anos: list, estrategia: str, decisao: pd.DataFrame, m: Mercado, cfg: ConfigMotor,
+                     grupos: dict | None = None, capital: float = 1_000_000.0,
+                     k_por_ano: dict | None = None) -> dict:
+    """Carteira (ou uma ação, com grupos={'g': [acao]}) em vários anos sem vender na virada.
+
+    Retorna patrimônio diário total, por grupo e por ação, e ordens/custos/exposição por ano e ação.
+    """
+    grupos = grupos or m.grupos
+    todos = m.fechamento.index[m.fechamento.index.year.isin(anos)]
+    ultimo_negocio = {a: m.fechamento[a].loc[:todos[-1]].last_valid_index() for g in grupos for a in grupos[g]}
+    estados, sobra = {}, {}
+    for g, acoes in grupos.items():
+        dias0 = todos[todos.year == anos[0]]
+        vivas = vivas_no_ano(acoes, dias0, m)
+        cap = capital / len(grupos)
+        if vivas:
+            for a in vivas:
+                estados[a] = {"caixa": cap / len(vivas), "qtd": 0.0}
+            sobra[g] = 0.0
+        else:
+            sobra[g] = cap                           # grupo sem ação: fica no CDI
+    patr_acao = {a: [] for a in estados}
+    patr_sobra = {g: [] for g in grupos}
+    linhas = []                                      # ano, grupo, ação, ordens, custo, dias posicionado, ...
+    for i, ano in enumerate(anos):
+        dias = todos[todos.year == ano]
+        fator = np.cumprod((1 + m.cdi.loc[dias]).to_numpy())
+        c = replace(cfg, k=k_por_ano[ano]) if (k_por_ano and ano in k_por_ano) else cfg
+        ultimo_ano = i == len(anos) - 1
+        for g, acoes in grupos.items():
+            ativas = [a for a in acoes if a in estados]
+            saindo = []
+            for a in ativas:
+                saiu = (not ultimo_ano) and ultimo_negocio[a] is not None and ultimo_negocio[a] <= dias[-1]
+                patr, est, n_ord, custo, dpos = _trecho_ano(a, dias, estados[a], estrategia, decisao, m, c,
+                                                            final=ultimo_ano or saiu)
+                estados[a] = est
+                patr_acao[a].append(patr)
+                linhas.append({"ano": ano, "grupo": g, "acao": a, "ordens": n_ord, "custo": custo,
+                               "dias_posicionado": dpos, "dias": len(dias),
+                               "patrimonio_fim": float(patr.iloc[-1]), "saiu_da_bolsa": saiu})
+                if saiu:
+                    saindo.append(a)
+            patr_sobra[g].append(pd.Series(sobra[g] * fator, index=dias))
+            sobra[g] = float(sobra[g] * fator[-1])
+            # virada do ano: o dinheiro das ações que saíram vai, em partes iguais, para as restantes do grupo
+            ficam = [a for a in ativas if a not in saindo]
+            for a in saindo:
+                valor = estados.pop(a)["caixa"]          # já vendida: tudo em caixa (com o CDI até 31/12)
+                if ficam:
+                    for b in ficam:
+                        estados[b]["caixa"] += valor / len(ficam)
+                else:
+                    sobra[g] += valor
+    por_acao = {a: pd.concat(v) for a, v in patr_acao.items() if v}
+    por_acao = {a: s.reindex(todos).fillna(0.0) for a, s in por_acao.items()}
+    por_grupo = {}
+    for g, acoes in grupos.items():
+        s = pd.concat(patr_sobra[g]).reindex(todos)
+        for a in acoes:
+            if a in por_acao:
+                s = s.add(por_acao[a], fill_value=0.0)
+        por_grupo[g] = s
+    total = sum(por_grupo.values())
+    det = pd.DataFrame(linhas)
+    ret = total.pct_change()
+    ret.iloc[0] = total.iloc[0] / capital - 1
+    ret_g = {}
+    for g, s in por_grupo.items():
+        r = s.pct_change()
+        r.iloc[0] = s.iloc[0] / (capital / len(grupos)) - 1
+        ret_g[g] = r
+    expo = det.dias_posicionado.sum() / det.dias.sum() if len(det) else 0.0
+    return {"retornos": ret, "retornos_grupo": ret_g, "patrimonio": total, "patrimonio_grupo": por_grupo,
+            "patrimonio_acao": por_acao, "detalhe": det, "ordens": int(det.ordens.sum()) if len(det) else 0,
+            "custo": float(det.custo.sum()) if len(det) else 0.0, "exposicao": float(expo), "capital": capital}

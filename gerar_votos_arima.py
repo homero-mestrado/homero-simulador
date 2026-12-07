@@ -114,7 +114,7 @@ def tarefa(acao: str, ano: int, tri: int, serie: pd.Series, meses: int = 12, sai
             "obs": f"ordem {ordem} camada {camada}"}
 
 
-def _voto_do_grupo(p: pd.DataFrame) -> pd.DataFrame:
+def _voto_do_grupo(p: pd.DataFrame, faixa: float = 0.0) -> pd.DataFrame:
     """Recalcula o voto de um trimestre a partir das previsões salvas: sinal(previsão[t+1] - previsão[t]).
 
     Feito na junção para valer também para arquivos gerados antes desta regra (sem rodar 5 h de novo).
@@ -122,15 +122,22 @@ def _voto_do_grupo(p: pd.DataFrame) -> pd.DataFrame:
     p = p.copy()
     ant, atual = p["previsao"].shift(1), p["previsao"]
     variacao = (atual - ant) / ant.where(ant != 0)           # get_trend_direction: (atual - anterior) / anterior
-    p["voto"] = np.sign(variacao).where(ant != 0, 0)         # anterior = 0 -> 'lateral', como no grupo
+    if faixa > 0:                                            # variante: variação prevista de até ±faixa = estável
+        p["voto"] = np.where(variacao > faixa, 1, np.where(variacao < -faixa, -1, 0))
+        p["voto"] = p["voto"].where(ant != 0, 0)
+    else:
+        p["voto"] = np.sign(variacao).where(ant != 0, 0)     # anterior = 0 -> 'lateral', como no grupo
     p.loc[ant.isna(), "voto"] = np.nan                       # 1º dia do trimestre: sem previsão anterior
     return p.dropna(subset=["voto"]).astype({"voto": int})
 
 
-def juntar(meses: int = 12) -> pd.DataFrame:
+def juntar(meses: int = 12, faixa: float = 0.0) -> pd.DataFrame:
     pasta, destino = pastas(meses)
+    if faixa > 0:                                            # variante com faixa: só reconverte as previsões
+        destino = SINAIS / f"faixa_{100 * faixa:g}" / "votos_ARIMA.csv"
+        destino.parent.mkdir(parents=True, exist_ok=True)
     partes = [pd.read_csv(f) for f in sorted(pasta.glob("*/*.csv"))]
-    partes = [_voto_do_grupo(p) for p in partes if len(p)]
+    partes = [_voto_do_grupo(p, faixa) for p in partes if len(p)]
     if not partes:
         return pd.DataFrame()
     v = pd.concat(partes, ignore_index=True).sort_values(["acao", "data"])
@@ -163,8 +170,16 @@ def main():
     ap.add_argument("--acoes", nargs="*", default=None)
     ap.add_argument("--anos", nargs="*", type=int, default=list(range(2018, 2025)))
     ap.add_argument("--treino-meses", type=int, default=12, help="janela de treino (padrão 12)")
+    ap.add_argument("--faixa", type=float, default=0.0,
+                    help="só reconverte as previsões já salvas com faixa de estabilidade (ex. 0.005 = ±0,5%%)")
     ap.add_argument("--processos", type=int, default=max(1, (os.cpu_count() or 2) - 2))
     a = ap.parse_args()
+    if a.faixa > 0:                                          # não roda o ARIMA de novo: usa as previsões salvas
+        v = juntar(a.treino_meses, a.faixa)
+        dist = v.voto.value_counts(normalize=True).reindex([1, 0, -1]).fillna(0) * 100
+        print(f"Votos com faixa ±{100 * a.faixa:g}% em dados/sinais/faixa_{100 * a.faixa:g}/votos_ARIMA.csv "
+              f"({len(v)} linhas): alta {dist[1]:.1f}% | estável {dist[0]:.1f}% | baixa {dist[-1]:.1f}%")
+        return
     acoes = ["PETR4", "WEGE3"] if a.piloto else (a.acoes or ACOES)
     anos = [2018] if a.piloto else a.anos
 

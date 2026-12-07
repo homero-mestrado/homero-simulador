@@ -50,6 +50,7 @@ class ResultadoFatia:
     custo_total: float
     dias_posicionado: int
     ordens: list = field(default_factory=list)  # (dia, tipo, preço, valor, motivo)
+    estado_final: dict = field(default_factory=dict)  # para continuar no próximo trecho (ano seguinte)
 
     @property
     def retorno(self) -> float:
@@ -79,7 +80,9 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
     """Regra de cada estratégia (tabela 4.5). Retorna None, ("vende",) ou ("compra", valor)."""
     fora = qtd <= 1e-12
     if estrategia == "BH":
-        return ("compra", caixa) if (t == 0 and fora) else None
+        # compra no início de cada trecho o caixa que houver: no 1º ano é tudo; nos seguintes, só o
+        # dinheiro recebido de ação que saiu da bolsa (no resto do tempo o caixa do B&H é zero)
+        return ("compra", caixa) if (t == 0 and caixa > 1e-9) else None
 
     if isinstance(decisao, str) and decisao == SEM_SINAL:
         return None
@@ -111,13 +114,18 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
 
 def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: str,
                   cfg: ConfigMotor = ConfigMotor(), abertura: Optional[Sequence[float]] = None,
-                  cdi_diario: Optional[Sequence[float]] = None) -> ResultadoFatia:
+                  cdi_diario: Optional[Sequence[float]] = None, estado: Optional[dict] = None,
+                  final: bool = True) -> ResultadoFatia:
     """Simula uma estratégia numa fatia.
 
     fechamento : preços de fechamento por pregão
     decisoes   : decisão do comitê após o fechamento de cada pregão (1, 0, -1 ou None = veto)
     abertura   : preços de abertura (se None, usa o fechamento — caso dos cenários hipotéticos)
     cdi_diario : taxa do CDI por pregão (se None, caixa rende 0)
+    estado     : estado no fim do trecho anterior (caixa, quantidade, ordem pendente...), para simular
+                 vários anos sem vender na virada; se None, começa em caixa com cfg.capital
+    final      : True no último trecho (liquida no fim, se cfg.liquidar_no_fim); False nos demais
+                 (a posição e a ordem pendente do último dia passam para o trecho seguinte)
     """
     if estrategia not in ESTRATEGIAS:
         raise ValueError(estrategia)
@@ -135,6 +143,9 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
     p0 = alvo = stop = None
     pendente = None
     bloqueio = -1
+    if estado:
+        caixa, qtd = estado["caixa"], estado["qtd"]
+        p0, alvo, stop, pendente = estado.get("p0"), estado.get("alvo"), estado.get("stop"), estado.get("pendente")
     custo_total = 0.0
     ordens = []
     patrimonio = np.zeros(n)
@@ -165,7 +176,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
             ordens.append((t, "venda", preco, bruto, motivo))
 
     for t in range(n):
-        ultimo = t == n - 1
+        ultimo = t == n - 1 and final
         # 1) ordem pendente
         if pendente is not None and cfg.execucao != "mesmo_fechamento":
             if not (ultimo and pendente[0] == "compra" and cfg.descartar_compra_ultimo_dia):
@@ -209,4 +220,6 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
 
     return ResultadoFatia(estrategia=estrategia, patrimonio=patrimonio, n_ordens=len(ordens),
                           custo_total=custo_total, dias_posicionado=dias_pos, ordens=ordens,
-                          patrimonio_inicial=cfg.capital)
+                          patrimonio_inicial=cfg.capital,
+                          estado_final={"caixa": caixa, "qtd": qtd, "p0": p0, "alvo": alvo, "stop": stop,
+                                        "pendente": pendente})

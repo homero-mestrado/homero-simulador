@@ -32,10 +32,17 @@ EARLY_STOPPING_PATIENCE = 15
 BATCH_SIZE = 32
 
 
-def rotulos(close: np.ndarray) -> np.ndarray:
-    """0 desce, 1 estável, 2 sobe (próximo contra atual). O último fica 1, como no np.where original."""
+def rotulos(close: np.ndarray, faixa: float = 0.0) -> np.ndarray:
+    """0 desce, 1 estável, 2 sobe (próximo contra atual). O último fica 1, como no np.where original.
+
+    faixa = 0 é o original (estável só com preço igual). Com faixa > 0 (ex.: 0,005 = ±0,5%),
+    variações de até ±faixa contam como estável.
+    """
     prox = np.append(close[1:], np.nan)
-    return np.where(prox > close, 2, np.where(prox < close, 0, 1))
+    if faixa <= 0:
+        return np.where(prox > close, 2, np.where(prox < close, 0, 1))
+    r = prox / close - 1
+    return np.where(r > faixa, 2, np.where(r < -faixa, 0, 1))
 
 
 def create_sequences(data, labels, look_back):
@@ -74,7 +81,8 @@ def build_lstm_model(input_shape):
 
 
 def prever_ano(close_treino: np.ndarray, close_val: np.ndarray, look_back: int = 5,
-               dias_bloco: int = 30, epocas_bloco: int = 10, ultimo_bloco_parcial: bool = True):
+               dias_bloco: int = 30, epocas_bloco: int = 10, ultimo_bloco_parcial: bool = True,
+               faixa: float = 0.0):
     """Previsão de cada sequência do ano de validação.
 
     Devolve uma lista de dicts com:
@@ -89,7 +97,7 @@ def prever_ano(close_treino: np.ndarray, close_val: np.ndarray, look_back: int =
 
     close_values = close_treino.reshape(-1, 1)
     val_close_values = close_val.reshape(-1, 1)
-    tr_trend, val_trend = rotulos(close_treino), rotulos(close_val)
+    tr_trend, val_trend = rotulos(close_treino, faixa), rotulos(close_val, faixa)
 
     X_train_raw, _ = create_sequences(close_values, tr_trend, look_back)
     num_train_seqs = len(X_train_raw)

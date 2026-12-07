@@ -17,6 +17,8 @@ Dois cliques em **Iniciar Simulador.bat**. O menu:
 | M | Markov: votos de 1ª ordem (CMTD1) e 2ª ordem (CMTD2), 47 ações, 2018–2024 (poucos minutos) |
 | P | LSTM: teste-piloto (WEGE3 × 2021) — mede o tempo e instala o TensorFlow na primeira vez |
 | L | LSTM: votos, 47 ações, 2018–2024 (horas só com CPU; retomável) |
+| F | Variante com faixa: "estável" = variação de até ±0,5% (ARIMA reconverte as previsões, Markov refaz em minutos, LSTM retreina em horas); votos em `dados/sinais/faixa_0.5/` |
+| G | Simula a variante com faixa (relatórios com sufixo `_faixa_0.5`) |
 | 7 | Simulação completa com os votos reais → relatório HTML no navegador |
 | 8 | Simulação DEMONSTRAÇÃO: ARIMA real + modelos que faltam com votos aleatórios |
 
@@ -69,3 +71,12 @@ O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e LSTM (Python)
 
 Universo: 47 ações (lista do código `ic_markov` do grupo). VALE3, CSAN3 e PETR4 aguardam confirmação.
 Parâmetros fixados antes de rodar: `config/parametros.yaml`.
+
+## Simulação contínua (06/12/2026)
+
+Nada é vendido na virada do ano: posição, caixa e ordem pendente de cada ação passam para o ano seguinte.
+Ação que sai da bolsa é vendida no último fechamento, o dinheiro rende CDI até 31/12 e é repartido entre as
+ações restantes do grupo (ou do portfólio) no 1º pregão do ano seguinte. Resultado anual = patrimônio em 31/12
+contra o de 31/12 do ano anterior. O relatório `resultados_anuais_*.html` traz a carteira total, os 3
+portfólios aleatórios (semente em `config/parametros.yaml`) e cada ação, por ano, acumulado e anualizado,
+e os custos (ordens, R$, % do patrimônio, bruto × líquido).

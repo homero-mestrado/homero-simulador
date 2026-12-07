@@ -32,8 +32,14 @@ from simplex_uestla import EQ, GOE, resolver  # noqa: E402
 VOTO_DO_INDICE = {0: 1, 1: 0, 2: -1}
 
 
-def estado_tres(preco: float, anterior: float) -> int:
-    """getThreeState: 1 = alta, 3 = baixa, 2 = igual."""
+def estado_tres(preco: float, anterior: float, faixa: float = 0.0) -> int:
+    """getThreeState: 1 = alta, 3 = baixa, 2 = igual.
+
+    faixa = 0 é o original. Com faixa > 0 (ex.: 0,005), variação de até ±faixa conta como estável.
+    """
+    if faixa > 0:
+        r = preco / anterior - 1
+        return 1 if r > faixa else (3 if r < -faixa else 2)
     if preco > anterior:
         return 1
     if preco < anterior:
@@ -41,10 +47,10 @@ def estado_tres(preco: float, anterior: float) -> int:
     return 2
 
 
-def estados_da_janela(precos: list[float]) -> list[int]:
+def estados_da_janela(precos: list[float], faixa: float = 0.0) -> list[int]:
     st = [2]                                            # $cursor_by_price[0]["t_state"] = 2
     for i in range(1, len(precos)):
-        st.append(estado_tres(precos[i], precos[i - 1]))
+        st.append(estado_tres(precos[i], precos[i - 1], faixa))
     return st
 
 
@@ -114,9 +120,9 @@ def _argmax_maior_indice(v: list[float]) -> int:
     return k
 
 
-def prever_dia(precos: list[float]) -> dict:
+def prever_dia(precos: list[float], faixa: float = 0.0) -> dict:
     """Recebe a janela de treino (fechamentos em ordem) e devolve as previsões do dia seguinte."""
-    st = estados_da_janela(precos)
+    st = estados_da_janela(precos, faixa)
     cont = [0, 0, 0]
     for s in st:
         cont[s - 1] += 1

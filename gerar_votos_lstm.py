@@ -38,7 +38,13 @@ sys.path.insert(0, str(RAIZ / "adaptadores" / "lstm"))
 
 import pandas as pd  # noqa: E402
 
-SAIDA = RAIZ / "dados" / "sinais" / "lstm"
+SINAIS = RAIZ / "dados" / "sinais"
+SAIDA = SINAIS / "lstm"
+
+
+def pasta_sinais(faixa: float) -> Path:
+    """Faixa 0 = versão oficial (dados/sinais); faixa > 0 = variante em dados/sinais/faixa_<x>/."""
+    return SINAIS if faixa <= 0 else SINAIS / f"faixa_{100 * faixa:g}"
 SEED = 12345
 _TF_PRONTO = False
 
@@ -79,7 +85,7 @@ def tarefa(acao: str, ano: int, serie: pd.Series, cfg: dict, pasta: str, threads
         return {"acao": acao, "ano": ano, "n": 0, "seg": 0.0, "obs": "sem dados suficientes"}
     prev = prever_ano(treino.to_numpy(float), val.to_numpy(float), look_back=cfg["look_back"],
                       dias_bloco=cfg["dias_bloco"], epocas_bloco=cfg["epocas_bloco"],
-                      ultimo_bloco_parcial=cfg["ultimo_bloco_parcial"])
+                      ultimo_bloco_parcial=cfg["ultimo_bloco_parcial"], faixa=cfg.get("faixa", 0.0))
     datas = list(treino.index) + list(val.index)
     linhas = [{"data": datas[r["alvo"]].date(), "acao": acao, "voto": CLASSE_PARA_VOTO[r["classe"]],
                "data_emissao": datas[r["fim_janela"]].date(), "classe": r["classe"],
@@ -93,7 +99,7 @@ def tarefa(acao: str, ano: int, serie: pd.Series, cfg: dict, pasta: str, threads
             "obs": f"treino {len(treino)} pregões, {blocos} blocos"}
 
 
-def juntar(pasta: Path = SAIDA) -> pd.DataFrame:
+def juntar(pasta: Path = SAIDA, destino: Path | None = None) -> pd.DataFrame:
     partes = [pd.read_csv(f) for f in sorted(pasta.glob("*/*.csv"))]
     partes = [p for p in partes if len(p)]
     if not partes:
@@ -101,7 +107,7 @@ def juntar(pasta: Path = SAIDA) -> pd.DataFrame:
     d = pd.concat(partes, ignore_index=True).sort_values(["acao", "data"])
     d = d.drop_duplicates(["acao", "data"], keep="last")
     d.assign(modelo="LSTM")[["data", "acao", "modelo", "voto"]].to_csv(
-        RAIZ / "dados" / "sinais" / "votos_LSTM.csv", index=False)
+        destino or (SINAIS / "votos_LSTM.csv"), index=False)
     return d
 
 
@@ -135,22 +141,27 @@ def main():
     ap.add_argument("--piloto", action="store_true", help="WEGE3 x 2021, para medir o tempo")
     ap.add_argument("--acoes", nargs="*", default=None)
     ap.add_argument("--anos", nargs="*", type=int, default=list(range(2018, 2025)))
+    ap.add_argument("--faixa", type=float, default=0.0, help="faixa de estabilidade, ex. 0.005 = ±0,5%% (0 = original)")
     ap.add_argument("--processos", type=int, default=max(1, ((os.cpu_count() or 2) - 1) // 2))
     a = ap.parse_args()
     acoes = ["WEGE3"] if a.piloto else (a.acoes or UNIVERSO)
     anos = [2021] if a.piloto else a.anos
     cfg = ler_cfg()
+    cfg["faixa"] = a.faixa
+    base = pasta_sinais(a.faixa)
+    pasta = base / "lstm"
     threads = max(1, ((os.cpu_count() or 2) - 1) // a.processos)
     fech = carregar_precos()
-    tarefas = [(ac, ano) for ac in acoes for ano in anos if not (SAIDA / ac / f"{ano}.csv").exists()]
+    tarefas = [(ac, ano) for ac in acoes for ano in anos if not (pasta / ac / f"{ano}.csv").exists()]
     total = len(acoes) * len(anos)
     print(f"\nLSTM | look_back {cfg['look_back']} | treino 12 meses | blocos de {cfg['dias_bloco']} pregões"
-          f" | até {cfg['epocas_bloco']} épocas por bloco | CPU")
+          f" | até {cfg['epocas_bloco']} épocas por bloco | CPU"
+          + (f" | estável = variação até ±{100 * a.faixa:g}%" if a.faixa > 0 else ""))
     print(f"{total} tarefas (ação x ano); já feitas: {total - len(tarefas)}; faltam: {len(tarefas)}")
     print(f"Usando {a.processos} processo(s) com {threads} thread(s) cada. Pode minimizar; NÃO feche.\n")
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=a.processos) as ex:
-        futs = {ex.submit(tarefa, ac, ano, fech[ac], cfg, str(SAIDA), threads): (ac, ano) for ac, ano in tarefas}
+        futs = {ex.submit(tarefa, ac, ano, fech[ac], cfg, str(pasta), threads): (ac, ano) for ac, ano in tarefas}
         for k, f in enumerate(as_completed(futs), 1):
             try:
                 r = f.result()
@@ -161,11 +172,11 @@ def main():
             dec = time.time() - t0
             print(f"[{k:4d}/{len(tarefas)}] {msg}   | decorrido {dec / 60:5.1f} min, "
                   f"faltam ~{dec / k * (len(tarefas) - k) / 3600:4.1f} h", flush=True)
-    d = juntar()
+    d = juntar(pasta, base / "votos_LSTM.csv")
     if d.empty:
         print("Nenhum voto gerado.")
         return
-    print(f"\nVotos gravados em dados/sinais/votos_LSTM.csv ({len(d)} linhas).")
+    print(f"\nVotos gravados em {(base / 'votos_LSTM.csv').relative_to(RAIZ)} ({len(d)} linhas).")
     ac = acerto(d[d.acao.isin(acoes)], fech)
     print("\nAcerto de direção (sem o filtro do comitê):")
     print(ac.to_string())

@@ -85,6 +85,8 @@ echo   6 - ARIMA: rodada completa, janela 12 meses (47 acoes, 2018-2024 - horas;
 echo   M - MARKOV: votos de 1a e 2a ordem (47 acoes, 2018-2024 - poucos minutos)
 echo   P - LSTM: teste-piloto (1 acao, 1 ano - mede o tempo neste computador)
 echo   L - LSTM: votos (47 acoes, 2018-2024 - horas; retomavel)
+echo   F - Variante com faixa: estavel = variacao ate +-0,5%% (ARIMA e Markov minutos; LSTM horas)
+echo   G - Simular a variante com faixa (relatorios com sufixo _faixa_0.5)
 echo   7 - Simulacao completa com os votos reais (relatorio no navegador)
 echo   8 - Simulacao DEMONSTRACAO (ARIMA real + modelos que faltam aleatorios)
 echo   9 - Abrir a pasta do projeto no VS Code
@@ -102,6 +104,8 @@ if "%op%"=="6" ( "%VPY%" gerar_votos_arima.py & pause & goto menu )
 if /i "%op%"=="M" ( "%VPY%" gerar_votos_markov.py & pause & goto menu )
 if /i "%op%"=="P" ( call :lstm_libs && "%VPY%" gerar_votos_lstm.py --piloto & pause & goto menu )
 if /i "%op%"=="L" ( call :lstm_libs && "%VPY%" gerar_votos_lstm.py & pause & goto menu )
+if /i "%op%"=="F" ( "%VPY%" gerar_votos_arima.py --faixa 0.005 & "%VPY%" gerar_votos_markov.py --faixa 0.005 & call :lstm_libs && "%VPY%" gerar_votos_lstm.py --faixa 0.005 & pause & goto menu )
+if /i "%op%"=="G" ( "%VPY%" rodar_simulacao.py --sinais dados/sinais/faixa_0.5 & pause & goto menu )
 if "%op%"=="7" ( "%VPY%" rodar_simulacao.py & pause & goto menu )
 if "%op%"=="8" ( "%VPY%" rodar_simulacao.py --demonstracao & pause & goto menu )
 if "%op%"=="9" (

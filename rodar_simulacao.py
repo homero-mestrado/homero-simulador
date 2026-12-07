@@ -24,7 +24,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import yaml  # noqa: E402
 
-from homero.carteira import Mercado, exposicao_fixa, rodar_estrategia, walk_forward_e4  # noqa: E402
+from homero.carteira import Mercado, exposicao_fixa, simular_continuo, walk_forward_e4  # noqa: E402
 from homero.dados import (ACOES, GRUPOS, UNIVERSO, ajustar_por_eventos, calendario_b3, ler_cdi,  # noqa: E402
                           ler_cotahist_pasta, ler_eventos, montar_painel)
 from homero.metricas import acerto_cobertura, resumo_retornos  # noqa: E402
@@ -32,7 +32,7 @@ from homero.motor import ConfigMotor  # noqa: E402
 from homero.sinais import comite_em_lote, ler_votos, painel_votos, votos_demonstracao  # noqa: E402
 
 from homero.graficos import NOMES, grafico_patrimonio  # noqa: E402
-from homero import relatorio_acoes  # noqa: E402
+from homero import interface, relatorio_acoes, resultados_anuais  # noqa: E402
 
 
 def carregar_mercado():
@@ -58,6 +58,8 @@ def fmt(df: pd.DataFrame, dec=2) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--sinais", default="dados/sinais",
+                    help="pasta dos votos (ex.: dados/sinais/faixa_0.5 para a variante com faixa de ±0,5%%)")
     ap.add_argument("--demonstracao", action="store_true", help="completa os modelos que faltam com votos aleatórios")
     a = ap.parse_args()
     cfg_yaml = yaml.safe_load(open(RAIZ / "config" / "parametros.yaml", encoding="utf-8"))
@@ -68,7 +70,7 @@ def main():
 
     m = carregar_mercado()
     cal = m.fechamento.index
-    votos = ler_votos(RAIZ / "dados" / "sinais", modelos)
+    votos = ler_votos(RAIZ / a.sinais, modelos)
     reais = sorted(votos.modelo.unique()) if len(votos) else []
     if not reais:
         sys.exit("Nenhum voto em dados/sinais/votos_*.csv. Rode o ARIMA (opção 6) primeiro.")
@@ -80,6 +82,8 @@ def main():
     n_mod = len(usados)
     tau = cfg_yaml["comite"]["tau"] if n_mod != 3 else cfg_yaml["comite"]["tau_tres_modelos"]
     modo = "demonstracao" if (a.demonstracao and faltam) else "+".join(reais)
+    if Path(a.sinais).name.startswith("faixa_"):
+        modo += "_" + Path(a.sinais).name
     print(f"Modelos no comitê: {usados}  (reais: {reais}; simulados: {faltam if a.demonstracao else []})  tau = {tau}")
 
     decisao, H, n = comite_em_lote(paineis, tau)
@@ -89,10 +93,15 @@ def main():
     print("Simulando BH, E1, E2, E3 (líquido e bruto) e E4 com Walk-Forward...")
     res, bruto = {}, {}
     for e in ("BH", "E1", "E2", "E3"):
-        res[e] = rodar_estrategia(anos_teste, e, decisao, m, cfg)
-        bruto[e] = rodar_estrategia(anos_teste, e, decisao, m, cfg0)["retornos"]
-    res["E4"], tab_k = walk_forward_e4(anos_teste, 2018, decisao, m, cfg, grade_k)
-    bruto["E4"] = walk_forward_e4(anos_teste, 2018, decisao, m, cfg0, grade_k)[0]["retornos"]
+        res[e] = simular_continuo(anos_teste, e, decisao, m, cfg)
+        bruto[e] = simular_continuo(anos_teste, e, decisao, m, cfg0)["retornos"]
+    # E4: o k de cada ano vem do Walk-Forward (calibração ano a ano); a carteira roda contínua com esses k
+    _, tab_k = walk_forward_e4(anos_teste, 2018, decisao, m, cfg, grade_k)
+    k_por_ano = dict(zip(tab_k["ano"], tab_k["k_escolhido"]))
+    res["E4"] = simular_continuo(anos_teste, "E4", decisao, m, cfg, k_por_ano=k_por_ano)
+    _, tab_k0 = walk_forward_e4(anos_teste, 2018, decisao, m, cfg0, grade_k)
+    bruto["E4"] = simular_continuo(anos_teste, "E4", decisao, m, cfg0,
+                                   k_por_ano=dict(zip(tab_k0["ano"], tab_k0["k_escolhido"])))["retornos"]
     cdi_r = m.cdi.reindex(res["BH"]["retornos"].index)
     series = {e: res[e]["retornos"] for e in ("E1", "E2", "E3", "E4", "BH")}
     series["CDI"] = cdi_r
@@ -108,6 +117,7 @@ def main():
                        "retorno líquido %": s["retorno_total_%"], "a.a. líquido %": s["retorno_anual_%"],
                        "Sharpe líquido": s["sharpe"], "MDD %": s["mdd_%"], "CVaR 95% diário %": s["cvar95_%"],
                        "ordens": res[e]["ordens"] if e in res else 0,
+                       "custos pagos (% do capital inicial)": 100 * res[e]["custo"] / res[e]["capital"] if e in res else 0,
                        "dias posicionado %": 100 * res[e]["exposicao"] if e in res else (100 * w if e == "FIXA" else 0)})
     resumo = pd.DataFrame(linhas).set_index("estratégia")
 
@@ -137,8 +147,47 @@ def main():
     resumo.to_csv(out / f"resumo_{modo}.csv"); por_ano.to_csv(out / f"por_ano_{modo}.csv")
     por_grupo.to_csv(out / f"por_grupo_{modo}.csv"); tab_k.to_csv(out / f"k_walkforward_{modo}.csv", index=False)
 
+    print("Calculando os resultados por ano (carteira, 3 portfólios aleatórios e cada ação) e os custos...")
+    cap_rel = float(cfg_yaml.get("capital_relatorio", 1_000_000))
+    R, C, ports, S = resultados_anuais.gerar(anos_teste, decisao, m, cfg, cfg0, k_por_ano, UNIVERSO,
+                                          cfg_yaml.get("portfolios", {}), cap_rel)
+    R.to_csv(out / f"anual_retornos_{modo}.csv", index=False)
+    C.to_csv(out / f"anual_custos_{modo}.csv", index=False)
+    pd.Series({k: ", ".join(v) for k, v in ports.items()}).to_csv(out / f"portfolios_{modo}.csv", header=["acoes"])
+    cdi_anual = m.cdi.groupby(m.cdi.index.year).apply(lambda x: 100 * ((1 + x).prod() - 1))
+    arq_anual = out / f"resultados_anuais_{modo}.html"
+    arq_anual.write_text(resultados_anuais.html(R, C, ports, modo, cdi_anual, cap_rel), encoding="utf-8")
+    for nome, acoes in ports.items():
+        print(f"  {nome}: {', '.join(acoes)}")
+    # interface web: dados desta variante + página com todas as variantes já simuladas
+    real = np.sign(m.fechamento.shift(-1) - m.fechamento)
+    if Path(a.sinais).name.startswith("faixa_"):        # na variante, "estável" real = variação dentro da faixa
+        fx = float(Path(a.sinais).name.replace("faixa_", "")) / 100
+        rr = m.fechamento.shift(-1) / m.fechamento - 1
+        real = rr.where(rr.isna(), np.where(rr > fx, 1.0, np.where(rr < -fx, -1.0, 0.0)))
+    def _stats(p, comite=False):
+        p = p[p.index.year.isin(anos_teste)]
+        r = real.reindex(index=p.index, columns=p.columns)
+        val = p.notna().to_numpy() & r.notna().to_numpy()
+        pv, rv = p.to_numpy()[val], r.to_numpy()[val]
+        sem_veto = pv != 9
+        return {"acerto": 100 * float((pv[sem_veto] == rv[sem_veto]).mean()) if sem_veto.any() else None,
+                "alta": 100 * float((pv == 1).mean()), "estavel": 100 * float((pv == 0).mean()),
+                "baixa": 100 * float((pv == -1).mean()), "veto": 100 * float((pv == 9).mean()) if comite else None}
+    resumo_mod = {mod: _stats(paineis[mod]) for mod in usados}
+    resumo_mod["Comitê (τ = " + str(tau).replace(".", ",") + ")"] = _stats(decisao, comite=True)
+    faixa_txt = Path(a.sinais).name.replace("faixa_", "") if Path(a.sinais).name.startswith("faixa_") else ""
+    rotulo = (f"Faixa ±{faixa_txt.replace('.', ',')}% (estável = variação pequena)" if faixa_txt
+              else "Original (estável = preço igual)")
+    descricao = (f"Comitê {'+'.join(usados)}, τ = {str(tau).replace('.', ',')}; "
+                 + (f"estável = variação de até ±{faixa_txt.replace('.', ',')}% em todos os modelos" if faixa_txt
+                    else "estável = variação exatamente zero (como nos códigos do grupo)")
+                 + "; execução na abertura do pregão seguinte; custo 0,08% por ordem")
+    pasta_int = out / "interface"
+    interface.exportar(pasta_int, modo, rotulo, descricao, R, C, ports, S, m.cdi, anos_teste, resumo_mod)
+    arq_int = interface.montar(pasta_int)
+
     print("Montando a análise por ação (cada ação sozinha, com os modelos)...")
-    k_por_ano = dict(zip(tab_k["ano"], tab_k["k_escolhido"]))
     arq_acoes = relatorio_acoes.gerar(m, GRUPOS, decisao, paineis, anos_teste, cfg, cfg0, k_por_ano, modo,
                                       faltam if a.demonstracao else [], out, f"relatorio_{modo}.html")
     grafico = grafico_patrimonio(series, f"Patrimônio da carteira agregada, {min(anos_teste)}–{max(anos_teste)}, líquido de custos")
@@ -165,6 +214,7 @@ def main():
 execução na abertura do pregão seguinte · custo {100*custo:.2f}% por ordem · τ = {tau} · modelos: {', '.join(usados)}</p>
 {aviso}
 <p style="font-size:15px"><a href="{arq_acoes.name}"><b>→ Análise ação por ação</b></a> (escolha a ação e veja só ela, com cada modelo)</p>
+<p style="font-size:15px"><a href="{arq_anual.name}"><b>→ Resultados por ano e custos</b></a> (carteira total, 3 portfólios aleatórios e cada ação; acumulado e anualizado)</p>
 <h2>1. Resumo da carteira agregada (fora da amostra)</h2>{fmt(resumo)}
 <p class="meta">Métrica principal (seção 4.10): Sharpe líquido da E1 contra o do Buy and Hold. A exposição fixa mistura Buy and Hold e CDI
 com a mesma fração de dias posicionados da E1 ({100*w:.0f}%): separa o efeito de \"escolher os dias\" do efeito de \"estar menos exposto\".</p>
@@ -182,6 +232,8 @@ com a mesma fração de dias posicionados da E1 ({100*w:.0f}%): separa o efeito 
     pd.set_option("display.width", 160)
     print("\n" + resumo.round(2).to_string())
     print(f"\nRelatório: {arq}")
+    print(f"Resultados por ano e custos: {arq_anual}")
+    print(f"Interface web (todas as variantes): {arq_int}")
     print(f"Análise por ação: {arq_acoes}  (dados dia a dia de cada ação em resultados/acoes/)")
     try:
         import os

@@ -45,6 +45,13 @@ votos_lstm:
   alinhamento: "voto emitido em t (rótulo t+1 -> t+2) entra com data t+1"
   semente: 12345               # e modo determinístico ligado
 
+portfolios:
+  # 25/11/2026: 3 portfólios aleatórios de 10 ações, sorteados entre as 47, pesos iguais.
+  quantidade: 3
+  acoes: 10
+  semente: 2026                # fixa: qualquer um que rodar obtém os mesmos portfólios
+capital_relatorio: 1000000     # capital inicial (R$) usado para expressar os custos em reais
+
 execucao:
   principal: abertura_seguinte
   sensibilidade: [mesmo_fechamento, fechamento_seguinte]
