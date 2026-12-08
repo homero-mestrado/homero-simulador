@@ -23,13 +23,16 @@ def _r(x, d=2):
 
 
 def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFrame, C: pd.DataFrame, ports: dict,
-             S: dict, cdi: pd.Series, anos: list, resumo_modelos: dict) -> Path:
+             S: dict, cdi: pd.Series, anos: list, resumo_modelos: dict, controles: pd.DataFrame | None = None,
+             custo_alt: dict | None = None) -> Path:
     """Grava os dados de uma simulação (uma variante) para a interface."""
     semanas = None
     alvos = {}
     cdi_dia = cdi.reindex(next(iter(next(iter(S.values())).values())).index).fillna(0.0)
     cdi_pat = 100 * (1 + cdi_dia).cumprod()
     for nome, por_e in S.items():
+        if nome.startswith("__bruto__"):
+            continue
         df = pd.DataFrame(por_e)
         df["CDI"] = cdi_pat
         w = df.resample("W-FRI").last().dropna(how="all")
@@ -42,6 +45,8 @@ def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFram
             "tipo": tipo,
             "acoes": ports.get(nome, []),
             "serie": {k: [_r(v) for v in w[k].to_numpy()] for k in list(por_e) + ["CDI"]},
+            "serie_b": ({k: [_r(x) for x in v.resample("W-FRI").last().reindex(w.index).to_numpy()]
+                         for k, v in S["__bruto__" + nome].items()} if ("__bruto__" + nome) in S else {}),
             "anual": {e: {str(a): [_r(l), _r(b)] for a, l, b in r[r.estrategia == e][["ano", "liquido_%", "bruto_%"]].itertuples(index=False)}
                       for e in ESTRATEGIAS},
             "custos": {e: {str(a): [int(o), _r(cr, 0), _r(cp, 3)] for a, o, cr, cp in
@@ -51,7 +56,9 @@ def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFram
     cdi_anual = cdi.groupby(cdi.index.year).apply(lambda x: 100 * ((1 + x).prod() - 1))
     dados = {"modo": modo, "rotulo": rotulo, "descricao": descricao, "gerado": datetime.now().strftime("%d/%m/%Y %H:%M"),
              "anos": [str(a) for a in anos], "semanas": semanas, "portfolios": ports,
-             "cdi": {str(a): _r(cdi_anual.get(a)) for a in anos}, "modelos": resumo_modelos, "alvos": alvos}
+             "cdi": {str(a): _r(cdi_anual.get(a)) for a in anos}, "modelos": resumo_modelos, "alvos": alvos,
+             "controles": ([[i] + [_r(x, 1) for x in row] for i, row in controles.iterrows()] if controles is not None else []),
+             "custo_alt": {k: _r(v) for k, v in (custo_alt or {}).items()}}
     pasta.mkdir(parents=True, exist_ok=True)
     arq = pasta / f"dados_{modo}.json"
     arq.write_text(json.dumps(dados, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -112,14 +119,14 @@ footer{color:var(--tx3);font-size:12px;max-width:1240px;margin:0 auto;padding:0 
 /*CSS_GRAFICO*/
 </style></head><body>
 <header><h1>Simulador Homero · comitê de previsores na B3</h1>
-<p class="sub">Mestrado PPGMC/UESC · resultados já calculados, 2019–2024 · patrimônio líquido de custos, sem venda na virada do ano</p></header>
+<p class="sub">Mestrado PPGMC/UESC · resultados já calculados, 2019–2024 · com ou sem custos (botão "Custos") · sem venda na virada do ano</p></header>
 <main>
 <div class="filtros">
  <label>Variante<select id="fVar"></select></label>
  <label>O que analisar<select id="fTipo"><option value="carteira">Carteira total</option><option value="portfolio">Portfólios aleatórios</option><option value="acao">Ação</option></select></label>
  <label id="lAlvo">Qual<select id="fAlvo"></select></label>
  <label>Estratégia em destaque<select id="fEst"></select></label>
- <label>Valores<span class="seg" id="fBase"><button data-v="0" class="on">Líquido</button><button data-v="1">Bruto</button></span></label>
+ <label>Custos<span class="seg" id="fBase"><button data-v="0" class="on">Com custos (líquido)</button><button data-v="1">Sem custos (bruto)</button></span></label>
 </div>
 <p class="desc" id="desc"></p>
 <div id="comp" class="comp"></div>
@@ -127,6 +134,7 @@ footer{color:var(--tx3);font-size:12px;max-width:1240px;margin:0 auto;padding:0 
 <div class="card"><div id="graf"></div></div>
 <div class="card"><h2>Retorno por ano (%)</h2><p class="meta" id="mAnual"></p><div id="tAnual"></div></div>
 <div class="card"><h2>Custos descontados</h2><p class="meta">0,08% por ordem sobre o valor negociado (emolumentos 0,03% + slippage 0,05%), capital inicial de R$ 1.000.000. A coluna "perda" é a diferença entre o retorno bruto e o líquido no período.</p><div id="tCustos"></div><div class="grid2" style="margin-top:10px"><div><p class="meta"><b>Custo por ano (R$)</b></p><div id="tCustoAno"></div></div><div><p class="meta"><b>Ordens por ano</b></p><div id="tOrdAno"></div></div></div></div>
+<div class="card"><h2>Controles: o comitê agrega valor? (carteira total)</h2><p class="meta"><b>Veto aleatório</b>: o mesmo comitê, mas os dias vetados são sorteados na mesma proporção de cada ação. "Sorteios iguais ou melhores" perto de 0% indica que o filtro de entropia escolhe os dias melhor que o acaso; perto de 50%, que não agrega nada. <b>Exposição equivalente</b>: carteira sem sinal com a mesma fração média investida em ações (o resto no CDI). <b>Custo de 0,03%</b>: corretora sem corretagem e ordem no leilão de abertura (só as tarifas da B3).</p><div style="overflow-x:auto"><div id="tCtrl"></div></div></div>
 <div class="card"><h2>Ranking das ações</h2><p class="meta" id="mRank"></p><div class="scroll"><div id="tRank"></div></div></div>
 <div class="card"><h2>Os modelos nesta variante</h2><div id="tMod"></div></div>
 </main>
@@ -177,9 +185,10 @@ function desenhar(){
   ].map(k => `<div class="kpi"><div class="r">${k[0]}</div><div class="v">${k[1]}</div><div class="n">${k[2]}</div></div>`).join("");
   // gráfico
   const ids = E.concat(["CDI"]);
-  criarGrafico($("graf"), {titulo: `Patrimônio líquido (base 100) · ${st.alvo}`, datas: v.semanas,
-    series: ids.filter(k => A.serie[k]).map(k => ({id:k, nome:META.nomes[k]||k, cor:META.cores[k]||"#52514e",
-      traco: k==="CDI" ? "6 4" : (["E6","E7","E8","E9","E10"].includes(k) ? "8 3" : ""), larg: k===st.e ? 2.8 : (k==="BH" ? 2.2 : 1.4), v: A.serie[k]})),
+  const SR = (b && A.serie_b && Object.keys(A.serie_b).length) ? Object.assign({CDI: A.serie.CDI}, A.serie_b) : A.serie;
+  criarGrafico($("graf"), {titulo: `Patrimônio ${b ? "bruto, sem custos" : "líquido de custos"} (base 100) · ${st.alvo}`, datas: v.semanas,
+    series: ids.filter(k => SR[k]).map(k => ({id:k, nome:META.nomes[k]||k, cor:META.cores[k]||"#52514e",
+      traco: k==="CDI" ? "6 4" : (["E6","E7","E8","E9","E10"].includes(k) ? "8 3" : ""), larg: k===st.e ? 2.8 : (k==="BH" ? 2.2 : 1.4), v: SR[k]})),
     nota: "Linha mais grossa: a estratégia em destaque. Pontos semanais (sexta-feira)."});
   // anual
   $("mAnual").textContent = (b ? "Bruto (sem custos)" : "Líquido de custos") + ". Patrimônio em 31/12 contra o de 31/12 do ano anterior; acumulado = todo o período; anualizado = média geométrica por ano.";
@@ -201,6 +210,12 @@ function desenhar(){
   $("mRank").textContent = `Cada ação sozinha, todo o capital nela, estratégia ${META.nomes[st.e]} (${b ? "bruto" : "líquido"}). Clique numa ação para abri-la.`;
   $("tRank").innerHTML = `<table class="rank"><thead><tr><th>ação</th><th>${st.e} acumulado %</th><th>Buy and Hold %</th><th>diferença (p.p.)</th><th>ordens</th></tr></thead><tbody>` +
     acoes.map(r => `<tr><td onclick="irPara('acao','${r.a}')">${r.a}</td><td class="${cls(r.x)}">${fmt(r.x)}</td><td class="${cls(r.bh)}">${fmt(r.bh)}</td><td class="${cls(r.x-r.bh)}">${fmt(r.x-r.bh)}</td><td>${fmt(r.c,0)}</td></tr>`).join("") + "</tbody></table>";
+  // controles
+  if (v.controles && v.controles.length) {
+    $("tCtrl").innerHTML = tabela(["estratégia","líquido real %","com custo de 0,03% %","veto aleatório: média %","faixa 5%–95%","sorteios iguais ou melhores","fração investida %","exposição equivalente %","real − exposição (p.p.)"],
+      v.controles.map(r => { const k = E.find(e => META.nomes[e] === r[0]); const ca = k && v.custo_alt ? v.custo_alt[k] : null;
+        return `<tr><td>${r[0]}</td><td class="${cls(r[1])}">${fmt(r[1],1)}</td><td>${fmt(ca,1)}</td><td>${fmt(r[2],1)}</td><td>${fmt(r[3],1)} a ${fmt(r[4],1)}</td><td class="s">${fmt(r[5],0)}%</td><td>${fmt(r[6],1)}</td><td>${fmt(r[7],1)}</td><td class="${cls(r[8])} s">${fmt(r[8],1)}</td></tr>`; }));
+  } else { $("tCtrl").innerHTML = "<p class='meta'>Sem controles nesta variante.</p>"; }
   // modelos
   const M = v.modelos;
   $("tMod").innerHTML = tabela(["modelo","acerto de direção %","alta %","estável %","baixa %","veto %"],

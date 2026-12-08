@@ -222,7 +222,7 @@ def _trecho_ano(acao: str, dias: pd.DatetimeIndex, estado: dict, estrategia: str
         caixa = estado["caixa"] * np.cumprod(fator_cdi)
         patr = pd.Series(caixa + estado["qtd"] * preco, index=dias)
         est = dict(estado, caixa=float(caixa[-1]))
-        return patr, est, 0, 0.0, 0
+        return patr, est, 0, 0.0, 0, pd.Series(estado["qtd"] * preco, index=dias)
     dn = dias[negociou]
     grupo = np.cumsum(negociou[::-1])[::-1]
     cdi_neg = pd.Series(fator_cdi).groupby(grupo).prod().sort_index(ascending=False).to_numpy() - 1
@@ -235,13 +235,15 @@ def _trecho_ano(acao: str, dias: pd.DatetimeIndex, estado: dict, estrategia: str
                                  else None))
     est = dict(res.estado_final)
     patr = pd.Series(res.patrimonio, index=dn).reindex(dias)
+    inv = pd.Series(res.investido, index=dn).reindex(dias).ffill().fillna(0.0)
     fim = dias.get_loc(dn[-1])
     if fim < len(dias) - 1:                       # dias depois do último negócio (saída da bolsa)
         cresc = np.cumprod(fator_cdi[fim + 1:])
         preco = float(f.iloc[fim])
         patr.iloc[fim + 1:] = est["caixa"] * cresc + est["qtd"] * preco
+        inv.iloc[fim + 1:] = est["qtd"] * preco
         est["caixa"] = float(est["caixa"] * cresc[-1])
-    return patr, est, res.n_ordens, res.custo_total, res.dias_posicionado
+    return patr, est, res.n_ordens, res.custo_total, res.dias_posicionado, inv
 
 
 def simular_continuo(anos: list, estrategia: str, decisao: pd.DataFrame, m: Mercado, cfg: ConfigMotor,
@@ -266,6 +268,7 @@ def simular_continuo(anos: list, estrategia: str, decisao: pd.DataFrame, m: Merc
         else:
             sobra[g] = cap                           # grupo sem ação: fica no CDI
     patr_acao = {a: [] for a in estados}
+    inv_acao = {a: [] for a in estados}
     patr_sobra = {g: [] for g in grupos}
     linhas = []                                      # ano, grupo, ação, ordens, custo, dias posicionado, ...
     for i, ano in enumerate(anos):
@@ -278,10 +281,11 @@ def simular_continuo(anos: list, estrategia: str, decisao: pd.DataFrame, m: Merc
             saindo = []
             for a in ativas:
                 saiu = (not ultimo_ano) and ultimo_negocio[a] is not None and ultimo_negocio[a] <= dias[-1]
-                patr, est, n_ord, custo, dpos = _trecho_ano(a, dias, estados[a], estrategia, decisao, m, c,
-                                                            final=ultimo_ano or saiu)
+                patr, est, n_ord, custo, dpos, inv = _trecho_ano(a, dias, estados[a], estrategia, decisao, m, c,
+                                                                 final=ultimo_ano or saiu)
                 estados[a] = est
                 patr_acao[a].append(patr)
+                inv_acao[a].append(inv)
                 linhas.append({"ano": ano, "grupo": g, "acao": a, "ordens": n_ord, "custo": custo,
                                "dias_posicionado": dpos, "dias": len(dias),
                                "patrimonio_fim": float(patr.iloc[-1]), "saiu_da_bolsa": saiu})
@@ -308,6 +312,8 @@ def simular_continuo(anos: list, estrategia: str, decisao: pd.DataFrame, m: Merc
                 s = s.add(por_acao[a], fill_value=0.0)
         por_grupo[g] = s
     total = sum(por_grupo.values())
+    investido = sum(pd.concat(v).reindex(todos).fillna(0.0) for v in inv_acao.values() if v)
+    fracao_investida = (investido / total).fillna(0.0)
     det = pd.DataFrame(linhas)
     ret = total.pct_change()
     ret.iloc[0] = total.iloc[0] / capital - 1
@@ -319,4 +325,5 @@ def simular_continuo(anos: list, estrategia: str, decisao: pd.DataFrame, m: Merc
     expo = det.dias_posicionado.sum() / det.dias.sum() if len(det) else 0.0
     return {"retornos": ret, "retornos_grupo": ret_g, "patrimonio": total, "patrimonio_grupo": por_grupo,
             "patrimonio_acao": por_acao, "detalhe": det, "ordens": int(det.ordens.sum()) if len(det) else 0,
-            "custo": float(det.custo.sum()) if len(det) else 0.0, "exposicao": float(expo), "capital": capital}
+            "custo": float(det.custo.sum()) if len(det) else 0.0, "exposicao": float(expo), "capital": capital,
+            "fracao_investida": fracao_investida}

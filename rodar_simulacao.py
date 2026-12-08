@@ -32,7 +32,7 @@ from homero.motor import ATIVAS, ConfigMotor  # noqa: E402
 from homero.sinais import comite_em_lote, ler_votos, painel_votos, votos_demonstracao  # noqa: E402
 
 from homero.graficos import NOMES, grafico_patrimonio  # noqa: E402
-from homero import interface, relatorio_acoes, resultados_anuais  # noqa: E402
+from homero import controles, interface, relatorio_acoes, resultados_anuais  # noqa: E402
 
 
 def carregar_mercado():
@@ -103,6 +103,22 @@ def main():
     res["E10"] = simular_continuo(anos_teste, "E10", decisao, m, cfg, k_por_ano=k_por_ano)
     bruto["E10"] = simular_continuo(anos_teste, "E10", decisao, m, cfg0,
                                     k_por_ano=dict(zip(tab_k0["ano"], tab_k0["k_escolhido"])))["retornos"]
+    # custo alternativo (corretora sem corretagem + ordem no leilão de abertura): só as tarifas da B3
+    custo_alt = float(cfg_yaml["custos"].get("alternativo", 0.0003))
+    cfg_alt = ConfigMotor(capital=1.0, custo=custo_alt, execucao="abertura_seguinte")
+    liq_alt = {e: 100 * (simular_continuo(anos_teste, e, decisao, m, cfg_alt,
+                                         k_por_ano=k_por_ano if e in ("E4", "E10") else None)["patrimonio"].iloc[-1]
+                         / 1_000_000 - 1) for e in ATIVAS + ("BH",)}
+    # controles: veto aleatório e exposição equivalente
+    cc = cfg_yaml.get("controles", {})
+    print(f"Controles: {cc.get('sorteios', 20)} sorteios de veto aleatório para cada estratégia (alguns minutos)...")
+    tab_ctrl = controles.rodar(anos_teste, decisao, paineis, m, cfg, k_por_ano, list(ATIVAS), res,
+                               n_sorteios=int(cc.get("sorteios", 20)), semente=int(cc.get("semente", 2026)),
+                               ret_bh=res["BH"]["retornos"],
+                               progresso=lambda i, n: print(f"  sorteio {i}/{n}", end="\r", flush=True))
+    tab_ctrl.index = [NOMES[e] for e in tab_ctrl.index]
+    tab_ctrl.index.name = "estratégia"
+    print()
     cdi_r = m.cdi.reindex(res["BH"]["retornos"].index)
     series = {e: res[e]["retornos"] for e in ATIVAS + ("BH",)}
     series["CDI"] = cdi_r
@@ -115,7 +131,9 @@ def main():
         s = resumo_retornos(r, m.cdi)
         b = resumo_retornos(bruto[e], m.cdi) if e in bruto else s
         linhas.append({"estratégia": NOMES[e], "retorno bruto %": b["retorno_total_%"],
-                       "retorno líquido %": s["retorno_total_%"], "a.a. líquido %": s["retorno_anual_%"],
+                       "retorno líquido %": s["retorno_total_%"],
+                       f"líquido com custo de {str(round(100 * custo_alt, 3)).replace('.', ',')}% %": liq_alt.get(e, s["retorno_total_%"] if e in ("CDI", "FIXA") else np.nan),
+                       "a.a. líquido %": s["retorno_anual_%"],
                        "Sharpe líquido": s["sharpe"], "MDD %": s["mdd_%"], "CVaR 95% diário %": s["cvar95_%"],
                        "ordens": res[e]["ordens"] if e in res else 0,
                        "custos pagos (% do capital inicial)": 100 * res[e]["custo"] / res[e]["capital"] if e in res else 0,
@@ -178,7 +196,8 @@ def main():
                  "execução na abertura do pregão seguinte; custo 0,08% por ordem. "
                  "E5 a E10 acrescentadas após os primeiros resultados; E6 a E10 = E1, E5, E2, E3 e E4 segurando a posição no veto. E2 investe no máximo 50% da fatia; E3 só vende após 2 dias seguidos de baixa ou veto; E5 investe 100% com 4 de 4 votos em alta e 50% com 3 de 4")
     pasta_int = out / "interface"
-    interface.exportar(pasta_int, modo, rotulo, descricao, R, C, ports, S, m.cdi, anos_teste, resumo_mod)
+    interface.exportar(pasta_int, modo, rotulo, descricao, R, C, ports, S, m.cdi, anos_teste, resumo_mod,
+                       controles=tab_ctrl, custo_alt=liq_alt)
     arq_int = interface.montar(pasta_int)
     # cópia para o site do GitHub Pages (pasta docs/ do repositório): suba com o GitHub Desktop
     docs = RAIZ / "docs"
@@ -225,7 +244,14 @@ com a mesma fração de dias posicionados da E1 ({100*w:.0f}%): separa o efeito 
 <p class="meta">Acerto só nos dias em que o comitê opera (vetos não contam). Cobertura = dias operados ÷ dias com voto.</p>
 <h2>6. Distribuição da entropia diária do comitê</h2>{fmt(dist_H, 1)}
 <h2>7. Walk-Forward: k escolhido para a E4 em cada ano</h2>{fmt(tab_k.set_index('ano'), 3)}
+<h2>8. Controles: o comitê agrega valor?</h2>{fmt(tab_ctrl, 1)}
+<p class="meta"><b>Veto aleatório</b>: mesmo comitê (maioria dos votos), mas os dias vetados são sorteados, na mesma proporção
+de cada ação ({cc.get('sorteios', 20)} sorteios). "Sorteios iguais ou melhores" perto de 0% indica que o filtro de entropia
+escolhe os dias melhor que o acaso; perto de 50%, que não agrega nada. <b>Exposição equivalente</b>: carteira sem sinal
+com a mesma fração média investida em ações (o resto no CDI). Valores positivos em "real menos exposição" indicam
+mérito do sinal além do efeito de ter mais ou menos dinheiro no CDI.</p>
 </body></html>"""
+    tab_ctrl.to_csv(out / f"controles_{modo}.csv")
     arq = out / f"relatorio_{modo}.html"
     arq.write_text(html, encoding="utf-8")
     pd.set_option("display.width", 160)

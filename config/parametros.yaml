@@ -52,6 +52,11 @@ estrategias:
   e3_confirmacao: 2            # E3: só vende após 2 dias seguidos de baixa ou veto
   e5_fracao_maioria: 0.5       # E5: alta com 3 de 4 votos investe 50%; com 4 de 4, 100%
 
+controles:
+  # 08/12/2026: veto aleatório (mesma taxa de veto de cada ação, dias sorteados) e exposição equivalente
+  sorteios: 20
+  semente: 2026
+
 portfolios:
   # 25/11/2026: 3 portfólios aleatórios de 10 ações, sorteados entre as 47, pesos iguais.
   quantidade: 3
@@ -65,6 +70,8 @@ execucao:
 
 custos:
   por_ordem: 0.0008        # emolumentos 0,03% + slippage 0,05%
+  alternativo: 0.0003      # 08/12/2026: corretora sem corretagem + ordem no leilão de abertura (sem slippage):
+                           # só as tarifas da B3 (~0,03%). Aparece como coluna extra; o oficial segue 0,08%.
   slippage_sensibilidade: [0.0010, 0.0020]
 
 e4:

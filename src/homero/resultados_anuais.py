@@ -57,6 +57,7 @@ def tabela_alvo(nome: str, tipo: str, anos, decisao, m, cfg, cfg0, grupos, capit
         a_liq, a_bru = por_ano(liq["patrimonio"], capital), por_ano(bru["patrimonio"], capital)
         if series is not None:
             series.setdefault(nome, {})[e] = 100 * liq["patrimonio"] / capital
+            series.setdefault("__bruto__" + nome, {})[e] = 100 * bru["patrimonio"] / capital
         det = liq["detalhe"].groupby("ano").agg(ordens=("ordens", "sum"), custo=("custo", "sum"))
         ini = liq["patrimonio"].groupby(liq["patrimonio"].index.year).last().shift(1).fillna(capital)
         for ano in anos:

@@ -67,6 +67,7 @@ class ResultadoFatia:
     dias_posicionado: int
     ordens: list = field(default_factory=list)  # (dia, tipo, preço, valor, motivo)
     estado_final: dict = field(default_factory=dict)  # para continuar no próximo trecho (ano seguinte)
+    investido: np.ndarray | None = None   # valor em ações no fechamento de cada pregão
 
     @property
     def retorno(self) -> float:
@@ -199,6 +200,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
     custo_total = 0.0
     ordens = []
     patrimonio = np.zeros(n)
+    investido = np.zeros(n)
     dias_pos = 0
 
     def executar(ordem, preco, t, motivo=""):
@@ -271,11 +273,12 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
             executar(("vende", "fim"), fech[t], t, "fim")
 
         patrimonio[t] = caixa + qtd * fech[t]
+        investido[t] = qtd * fech[t]
         if qtd > 1e-12:
             dias_pos += 1
 
     return ResultadoFatia(estrategia=estrategia, patrimonio=patrimonio, n_ordens=len(ordens),
                           custo_total=custo_total, dias_posicionado=dias_pos, ordens=ordens,
-                          patrimonio_inicial=cfg.capital,
+                          patrimonio_inicial=cfg.capital, investido=investido,
                           estado_final={"caixa": caixa, "qtd": qtd, "p0": p0, "alvo": alvo, "stop": stop,
                                         "pendente": pendente, "ruins": ruins})
