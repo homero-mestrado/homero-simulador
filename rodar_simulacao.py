@@ -32,7 +32,7 @@ from homero.motor import ATIVAS, ConfigMotor  # noqa: E402
 from homero.sinais import comite_em_lote, ler_votos, painel_votos, votos_demonstracao  # noqa: E402
 
 from homero.graficos import NOMES, grafico_patrimonio  # noqa: E402
-from homero import controles, interface, relatorio_acoes, resultados_anuais  # noqa: E402
+from homero import controles, interface, relatorio_acoes, resultados_anuais, testes  # noqa: E402
 
 
 def carregar_mercado():
@@ -82,7 +82,7 @@ def main():
     modo = "demonstracao" if (a.demonstracao and faltam) else "+".join(reais)
     print(f"Modelos no comitê: {usados}  (reais: {reais}; simulados: {faltam if a.demonstracao else []})  tau = {tau}")
 
-    decisao, H, n = comite_em_lote(paineis, tau)
+    decisao, H, n = comite_em_lote(paineis, tau, min_maioria=3 if n_mod >= 4 else 2)
     m.unanime = ((H == 0) & (n == len(paineis))).reindex(m.fechamento.index).fillna(False)   # E5
     cfg = ConfigMotor(capital=1.0, custo=custo, execucao="abertura_seguinte")
     cfg0 = ConfigMotor(capital=1.0, custo=0.0, execucao="abertura_seguinte")
@@ -106,14 +106,46 @@ def main():
     # custo alternativo (corretora sem corretagem + ordem no leilão de abertura): só as tarifas da B3
     custo_alt = float(cfg_yaml["custos"].get("alternativo", 0.0003))
     cfg_alt = ConfigMotor(capital=1.0, custo=custo_alt, execucao="abertura_seguinte")
-    liq_alt = {e: 100 * (simular_continuo(anos_teste, e, decisao, m, cfg_alt,
-                                         k_por_ano=k_por_ano if e in ("E4", "E10") else None)["patrimonio"].iloc[-1]
-                         / 1_000_000 - 1) for e in ATIVAS + ("BH",)}
+    res_alt = {e: simular_continuo(anos_teste, e, decisao, m, cfg_alt, k_por_ano=k_por_ano if e in ("E4", "E10") else None)
+               for e in ATIVAS + ("BH",)}
+    # sensibilidade (especificação 4.8): slippage de 0,10% e 0,20% e modos de execução
+    emol = custo - 0.0005
+    cenarios_sens = {"custo 0,03% (sem slippage)": res_alt}
+    for nome_s, cfg_s in ((f"custo {str(round(100 * (emol + s), 2)).replace('.', ',')}% (slippage {str(100 * s).replace('.', ',')}%)",
+                           ConfigMotor(capital=1.0, custo=emol + s, execucao="abertura_seguinte"))
+                          for s in cfg_yaml["custos"].get("slippage_sensibilidade", [0.001, 0.002])):
+        cenarios_sens[nome_s] = {e: simular_continuo(anos_teste, e, decisao, m, cfg_s, k_por_ano=k_por_ano if e in ("E4", "E10") else None)
+                                 for e in ATIVAS + ("BH",)}
+    for nome_s, ex in (("execução no fechamento seguinte (pessimista)", "fechamento_seguinte"),
+                       ("execução no mesmo fechamento (otimista, irrealizável)", "mesmo_fechamento")):
+        cfg_s = ConfigMotor(capital=1.0, custo=custo, execucao=ex)
+        cenarios_sens[nome_s] = {e: simular_continuo(anos_teste, e, decisao, m, cfg_s, k_por_ano=k_por_ano if e in ("E4", "E10") else None)
+                                 for e in ATIVAS + ("BH",)}
+    sens = {}
+    for nome_s, R_ in [("base: custo 0,08%, abertura seguinte", res)] + list(cenarios_sens.items()):
+        sens[(nome_s, "retorno %")] = {NOMES[e]: 100 * (R_[e]["patrimonio"].iloc[-1] / R_[e]["capital"] - 1) for e in ATIVAS + ("BH",)}
+        sens[(nome_s, "Sharpe")] = {NOMES[e]: resumo_retornos(R_[e]["retornos"], m.cdi)["sharpe"] for e in ATIVAS + ("BH",)}
+    tab_sens = pd.DataFrame(sens)
+    tab_sens.index.name = "estratégia"
+    liq_alt = {e: 100 * (r["patrimonio"].iloc[-1] / r["capital"] - 1) for e, r in res_alt.items()}
+    # testes estatísticos: H2 (Sharpe x Buy and Hold, Ledoit-Wolf) com os dois custos; H1 (McNemar, P-T)
+    h2 = {}
+    for nome_c, R_ in (("0,08%", res), ("0,03%", res_alt)):
+        linhas_h2 = {e: testes.sharpe_diff(R_[e]["retornos"], R_["BH"]["retornos"], m.cdi) for e in ATIVAS}
+        t2 = pd.DataFrame(linhas_h2).T
+        t2["p Holm (10 estratégias)"] = testes.holm(t2["p_unilateral"])
+        h2[nome_c] = t2
+    tab_h2 = pd.concat({f"custo {k}": v[["sharpe_estrategia", "sharpe_bh", "diferenca", "ep", "p_unilateral",
+                                         "p Holm (10 estratégias)"]] for k, v in h2.items()}, axis=1)
+    tab_h2.index = [NOMES[e] for e in tab_h2.index]
+    tab_h2.index.name = "estratégia"
+    tab_h1 = testes.teste_h1(decisao, paineis, m.fechamento, anos_teste)
     # controles: veto aleatório e exposição equivalente
     cc = cfg_yaml.get("controles", {})
     print(f"Controles: {cc.get('sorteios', 20)} sorteios de veto aleatório para cada estratégia (alguns minutos)...")
     tab_ctrl = controles.rodar(anos_teste, decisao, paineis, m, cfg, k_por_ano, list(ATIVAS), res,
-                               n_sorteios=int(cc.get("sorteios", 20)), semente=int(cc.get("semente", 2026)),
+                               n_sorteios=int(cc.get("sorteios", 20)), semente=int(cc.get("semente", 20261101)),
+                               extra={"E1": int(cc.get("sorteios_principal", 200))},
                                ret_bh=res["BH"]["retornos"],
                                progresso=lambda i, n: print(f"  sorteio {i}/{n}", end="\r", flush=True))
     tab_ctrl.index = [NOMES[e] for e in tab_ctrl.index]
@@ -197,7 +229,7 @@ def main():
                  "E5 a E10 acrescentadas após os primeiros resultados; E6 a E10 = E1, E5, E2, E3 e E4 segurando a posição no veto. E2 investe no máximo 50% da fatia; E3 só vende após 2 dias seguidos de baixa ou veto; E5 investe 100% com 4 de 4 votos em alta e 50% com 3 de 4")
     pasta_int = out / "interface"
     interface.exportar(pasta_int, modo, rotulo, descricao, R, C, ports, S, m.cdi, anos_teste, resumo_mod,
-                       controles=tab_ctrl, custo_alt=liq_alt)
+                       controles=tab_ctrl, custo_alt=liq_alt, h2=h2, h1=tab_h1, sens=tab_sens)
     arq_int = interface.montar(pasta_int)
     # cópia para o site do GitHub Pages (pasta docs/ do repositório): suba com o GitHub Desktop
     docs = RAIZ / "docs"
@@ -250,8 +282,24 @@ de cada ação ({cc.get('sorteios', 20)} sorteios). "Sorteios iguais ou melhores
 escolhe os dias melhor que o acaso; perto de 50%, que não agrega nada. <b>Exposição equivalente</b>: carteira sem sinal
 com a mesma fração média investida em ações (o resto no CDI). Valores positivos em "real menos exposição" indicam
 mérito do sinal além do efeito de ter mais ou menos dinheiro no CDI.</p>
+<h2>9. Sensibilidade: custos e momento da execução</h2>{fmt(tab_sens, 2)}
+<p class="meta">Base = 0,08% por ordem (tarifas 0,03% + slippage 0,05%) e execução na abertura seguinte. Sensibilidade do
+slippage (0,10% e 0,20%) prevista na especificação; 0,03% = corretora sem corretagem e ordem no leilão de abertura.
+"Mesmo fechamento" usa o preço do próprio dia do sinal: é um limite otimista, não realizável na prática.</p>
+<h2>10. H2: o Sharpe líquido supera o do Buy and Hold? (Ledoit e Wolf, 2008)</h2>{fmt(tab_h2, 3)}
+<p class="meta">Sharpe anualizado do excesso sobre o CDI; diferença = estratégia − Buy and Hold; EP pelo método delta com
+covariância HAC (Newey-West); p unilateral para H1: Sharpe da estratégia maior. Holm corrige para as 10 estratégias
+(E5 a E10 foram criadas depois dos primeiros resultados). A hipótese principal do projeto é a linha da E1.</p>
+<h2>11. H1: o comitê acerta mais que cada modelo? (McNemar e Pesaran-Timmermann)</h2>{fmt(tab_h1, 3)}
+<p class="meta">Só nos dias em que o comitê operou (sem veto). Pesaran-Timmermann do comitê (alta x baixa):
+acerto {tab_h1.attrs['pt']['acerto_%']:.2f}%, estatística {tab_h1.attrs['pt']['estatistica']:.2f},
+p = {tab_h1.attrs['pt']['p']:.4f}. Os dias-ação não são independentes (as ações se movem juntas): os p-valores são
+otimistas.</p>
 </body></html>"""
     tab_ctrl.to_csv(out / f"controles_{modo}.csv")
+    tab_h2.to_csv(out / f"teste_H2_{modo}.csv")
+    tab_h1.to_csv(out / f"teste_H1_{modo}.csv")
+    tab_sens.to_csv(out / f"sensibilidade_{modo}.csv")
     arq = out / f"relatorio_{modo}.html"
     arq.write_text(html, encoding="utf-8")
     pd.set_option("display.width", 160)

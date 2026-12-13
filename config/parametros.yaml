@@ -52,11 +52,6 @@ estrategias:
   e3_confirmacao: 2            # E3: só vende após 2 dias seguidos de baixa ou veto
   e5_fracao_maioria: 0.5       # E5: alta com 3 de 4 votos investe 50%; com 4 de 4, 100%
 
-controles:
-  # 08/12/2026: veto aleatório (mesma taxa de veto de cada ação, dias sorteados) e exposição equivalente
-  sorteios: 20
-  semente: 2026
-
 portfolios:
   # 25/11/2026: 3 portfólios aleatórios de 10 ações, sorteados entre as 47, pesos iguais.
   quantidade: 3
@@ -80,15 +75,21 @@ e4:
   criterio_calibracao: sharpe_liquido
 
 carteira:
+  # Informativo (as regras estão no código, carteira.simular_continuo):
   fatias_por_grupo: 10
-  rebalanceamento: anual
-  # Decidido em 02/11/2026: ação que sai da bolsa (deslistagem, OPA, incorporação ou troca de código)
-  # vai para o CDI até o fim do ano; no rebalanceamento seguinte o dinheiro é repartido
-  # igualmente entre as ações restantes do grupo. Sem substituição (evita viés de sobrevivência).
-  deslistadas: cdi_ate_rebalanceamento_e_redistribui
+  rebalanceamento: nenhum      # 06/12/2026: nada é vendido na virada do ano (antes: anual, em caixa)
+  # 25/11/2026 (reunião): ação que sai da bolsa (deslistagem, OPA, incorporação ou troca de código)
+  # é vendida no último fechamento, fica no CDI até o fim do ano e, no 1º pregão do ano seguinte,
+  # o dinheiro é repartido igualmente entre as ações restantes do grupo. Sem substituição.
+  # ATENÇÃO (revisão 13/12/2026): 8 das 10 saídas foram troca de código ou incorporação
+  # (BTOW3, LAME3, LAME4 -> AMER3; IGTA3 -> IGTI11; CESP6 -> AURE3; SULA11 -> RDOR3;
+  # BRML3 -> ALOS3; TRPL4 -> ISAE4). Seguir o sucessor ou não é decisão pendente.
+  deslistadas: cdi_ate_31_12_e_redistribui
 
 metrica_principal: "Sharpe líquido E1 do comitê x Buy and Hold, carteira agregada, fora da amostra"
 
 controles:
-  filtro_aleatorio_repeticoes: 1000
+  # veto aleatório (mesma taxa de veto de cada ação, dias sorteados) e exposição equivalente
+  sorteios: 20                 # para cada uma das 10 estratégias
+  sorteios_principal: 200      # E1 (hipótese principal): mais sorteios = p-valor mais preciso
   semente: 20261101

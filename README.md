@@ -20,6 +20,9 @@ Dois cliques em **Iniciar Simulador.bat**. O menu:
 | 7 | Simulação completa com os votos reais → relatório HTML no navegador |
 | 8 | Simulação DEMONSTRAÇÃO: ARIMA real + modelos que faltam com votos aleatórios |
 
+A opção 7 leva cerca de 15 minutos (veto aleatório com 200 sorteios na E1 e 20 nas demais, e a
+sensibilidade de custos e execução). Ela gera os relatórios em `resultados/` e atualiza o site em `docs/`.
+
 ## Fluxo
 
 ```
@@ -27,14 +30,15 @@ COTAHIST + eventos.csv + CDI ──► dados.py (preços ajustados, calendário 
                                      │
 ARIMA (Python) ─┐                    │
 Markov (Python)─┼─► dados/sinais/votos_<MODELO>.csv ──► sinais.py (comitê em lote: H e veto)
-HMM ────────────┘                                            │
+LSTM (Python) ──┘                                            │
                                                              ▼
-                         motor.py (E1–E4 e B&H numa fatia: abertura t+1, custos, CDI, alvo/stop)
+                         motor.py (E1–E10 e B&H numa fatia: abertura t+1, custos, CDI, alvo/stop)
                                                              │
-                         carteira.py (5 grupos, pesos iguais, rebalanceamento anual,
-                                      deslistadas → CDI, Walk-Forward do k da E4)
+                         carteira.py (5 grupos, pesos iguais, simulação contínua sem venda na
+                                      virada do ano, saídas da bolsa → CDI e repasse, Walk-Forward do k)
                                                              │
-                         metricas.py (Sharpe, MDD, CVaR, acerto e cobertura) ──► relatório HTML
+                         metricas.py, controles.py, testes.py (Sharpe, MDD, CVaR, veto aleatório,
+                         exposição equivalente, Ledoit-Wolf, McNemar) ──► relatórios HTML e site (docs/)
 ```
 
 ## Contrato de entrada (como cada modelo entrega seus votos)
@@ -59,15 +63,15 @@ O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e LSTM (Python)
 | 2. Sinais e comitê em lote | `src/homero/sinais.py` | ✅ igual ao comitê unitário nas 81 combinações |
 | 3. Comitê | `src/homero/comite.py` | ✅ |
 | 4. Motor de uma fatia | `src/homero/motor.py` | ✅ cenários A, B, C: 30/30 |
-| 5–6. Carteira e Walk-Forward | `src/homero/carteira.py` | ✅ (rebalanceamento anual em caixa: a validar) |
-| 7. Controles | B&H, CDI, exposição fixa | ✅ · filtro aleatório ⏳ |
-| 8. Métricas | `src/homero/metricas.py` | ✅ · testes estatísticos ⏳ |
+| 5–6. Carteira e Walk-Forward | `src/homero/carteira.py` | ✅ simulação contínua (sem venda na virada do ano) |
+| 7. Controles | `src/homero/controles.py` | ✅ B&H, CDI, exposição fixa e equivalente, veto aleatório |
+| 8. Métricas e testes | `src/homero/metricas.py`, `src/homero/testes.py` | ✅ H2 Ledoit-Wolf, H1 McNemar e Pesaran-Timmermann |
 | Votos ARIMA | `gerar_votos_arima.py` + `adaptadores/arima/` | ✅ |
 | Votos Markov 1ª e 2ª ordem | `gerar_votos_markov.py` + `adaptadores/markov/` | ✅ reprodução do `actionSegundaordem` (simplex conferido com a biblioteca PHP) |
 | Votos LSTM | `gerar_votos_lstm.py` + `adaptadores/lstm/` | ✅ reprodução do `lstm_meses.py` (treino 12 meses, blocos de 30 pregões, look_back 5, voto de t entra em t+1) |
-| Votos HMM | — | ⏳ |
+| Site (interface web) | `src/homero/interface.py` → `docs/index.html` | ✅ GitHub Pages |
 
-Universo: 47 ações (lista do código `ic_markov` do grupo). VALE3, CSAN3 e PETR4 aguardam confirmação.
+Universo: 47 ações (lista de Queiroz e Torres, 2024). VALE3, CSAN3 e PETR4 (50 na lista de referência) aguardam decisão.
 Parâmetros fixados antes de rodar: `config/parametros.yaml`.
 
 ## Simulação contínua (06/12/2026)

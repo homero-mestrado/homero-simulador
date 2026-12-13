@@ -66,13 +66,15 @@ def votos_demonstracao(calendario: pd.DatetimeIndex, acoes: Iterable[str], model
     return out
 
 
-def comite_em_lote(paineis: dict[str, pd.DataFrame], tau: float = TAU_PADRAO):
+def comite_em_lote(paineis: dict[str, pd.DataFrame], tau: float = TAU_PADRAO, min_maioria: int | None = None):
     """Aplica o comitê a todos os dias e ações de uma vez.
 
     Retorna (decisao, H, n_votos): DataFrames data x ação.
     decisao ∈ {1, 0, -1}, 9 = veto, NaN = nenhum modelo votou.
     Mesma regra de comite.decidir: H = -Σ p log2 p sobre os votos válidos; veto se H > tau;
     senão, a direção com mais votos.
+    min_maioria: votos mínimos na direção vencedora (especificação: "3 ou 4 votos" com 4 modelos).
+    Só faz diferença nos dias em que falta voto de algum modelo (ex.: 1 voto só no último pregão).
     """
     modelos = list(paineis)
     base = paineis[modelos[0]]
@@ -88,6 +90,8 @@ def comite_em_lote(paineis: dict[str, pd.DataFrame], tau: float = TAU_PADRAO):
     dirs = np.array([1, 0, -1])
     venc = dirs[np.argmax(pilha, axis=0)]
     dec = np.where(H > tau + 1e-12, CODIGO_VETO, venc).astype(float)
+    if min_maioria is not None:
+        dec[np.max(pilha, axis=0) < min_maioria] = CODIGO_VETO
     dec[n == 0] = np.nan
     H[n == 0] = np.nan
     mk = lambda a: pd.DataFrame(a, index=base.index, columns=base.columns)  # noqa: E731

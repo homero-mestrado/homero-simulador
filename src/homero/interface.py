@@ -24,7 +24,8 @@ def _r(x, d=2):
 
 def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFrame, C: pd.DataFrame, ports: dict,
              S: dict, cdi: pd.Series, anos: list, resumo_modelos: dict, controles: pd.DataFrame | None = None,
-             custo_alt: dict | None = None) -> Path:
+             custo_alt: dict | None = None, h2: dict | None = None, h1: pd.DataFrame | None = None,
+             sens: pd.DataFrame | None = None) -> Path:
     """Grava os dados de uma simulação (uma variante) para a interface."""
     semanas = None
     alvos = {}
@@ -58,7 +59,14 @@ def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFram
              "anos": [str(a) for a in anos], "semanas": semanas, "portfolios": ports,
              "cdi": {str(a): _r(cdi_anual.get(a)) for a in anos}, "modelos": resumo_modelos, "alvos": alvos,
              "controles": ([[i] + [_r(x, 1) for x in row] for i, row in controles.iterrows()] if controles is not None else []),
-             "custo_alt": {k: _r(v) for k, v in (custo_alt or {}).items()}}
+             "custo_alt": {k: _r(v) for k, v in (custo_alt or {}).items()},
+             "h2": {c: {e: [_r(r["sharpe_estrategia"], 3), _r(r["sharpe_bh"], 3), _r(r["diferenca"], 3), _r(r["ep"], 3),
+                            _r(r["p_unilateral"], 4), _r(r["p Holm (10 estratégias)"], 4)] for e, r in t.iterrows()}
+                    for c, t in (h2 or {}).items()},
+             "h1": ([[i] + [_r(x, 4) for x in row] for i, row in h1.iterrows()] if h1 is not None else []),
+             "pt": ({k: _r(v, 4) for k, v in h1.attrs.get("pt", {}).items()} if h1 is not None else {}),
+             "sens": ({"cenarios": list(dict.fromkeys(c for c, _ in sens.columns)),
+                       "linhas": [[i] + [_r(x, 2) for x in row] for i, row in sens.iterrows()]} if sens is not None else {})}
     pasta.mkdir(parents=True, exist_ok=True)
     arq = pasta / f"dados_{modo}.json"
     arq.write_text(json.dumps(dados, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -119,7 +127,7 @@ footer{color:var(--tx3);font-size:12px;max-width:1240px;margin:0 auto;padding:0 
 /*CSS_GRAFICO*/
 </style></head><body>
 <header><h1>Simulador Homero · comitê de previsores na B3</h1>
-<p class="sub">Mestrado PPGMC/UESC · resultados já calculados, 2019–2024 · com ou sem custos (botão "Custos") · sem venda na virada do ano</p></header>
+<p class="sub">Mestrado PPGMC/UESC · resultados já calculados, 2019–2024 · com ou sem custos (botão "Custos") · sem venda na virada do ano · <a href="#metodologia">como foi feito</a></p></header>
 <main>
 <div class="filtros">
  <label>Variante<select id="fVar"></select></label>
@@ -135,8 +143,26 @@ footer{color:var(--tx3);font-size:12px;max-width:1240px;margin:0 auto;padding:0 
 <div class="card"><h2>Retorno por ano (%)</h2><p class="meta" id="mAnual"></p><div id="tAnual"></div></div>
 <div class="card"><h2>Custos descontados</h2><p class="meta">0,08% por ordem sobre o valor negociado (emolumentos 0,03% + slippage 0,05%), capital inicial de R$ 1.000.000. A coluna "perda" é a diferença entre o retorno bruto e o líquido no período.</p><div id="tCustos"></div><div class="grid2" style="margin-top:10px"><div><p class="meta"><b>Custo por ano (R$)</b></p><div id="tCustoAno"></div></div><div><p class="meta"><b>Ordens por ano</b></p><div id="tOrdAno"></div></div></div></div>
 <div class="card"><h2>Controles: o comitê agrega valor? (carteira total)</h2><p class="meta"><b>Veto aleatório</b>: o mesmo comitê, mas os dias vetados são sorteados na mesma proporção de cada ação. "Sorteios iguais ou melhores" perto de 0% indica que o filtro de entropia escolhe os dias melhor que o acaso; perto de 50%, que não agrega nada. <b>Exposição equivalente</b>: carteira sem sinal com a mesma fração média investida em ações (o resto no CDI). <b>Custo de 0,03%</b>: corretora sem corretagem e ordem no leilão de abertura (só as tarifas da B3).</p><div style="overflow-x:auto"><div id="tCtrl"></div></div></div>
+<div class="card"><h2>Sensibilidade: custos e momento da execução (carteira total)</h2><p class="meta">Retorno acumulado 2019–2024 e Sharpe (excesso sobre o CDI) em cada cenário. Base = 0,08% por ordem e execução na abertura do pregão seguinte. "Mesmo fechamento" usa o preço do próprio dia do sinal: limite otimista, não realizável.</p><div style="overflow-x:auto"><div id="tSens"></div></div></div>
+<div class="card"><h2>Testes estatísticos (carteira total)</h2><p class="meta"><b>H2, hipótese principal</b>: o Sharpe líquido da estratégia supera o do Buy and Hold? Ledoit e Wolf (2008): diferença de Sharpe (excesso sobre o CDI, anualizado) com erro-padrão HAC. p unilateral e p corrigido por Holm para as 10 estratégias (E5 a E10 foram criadas depois dos primeiros resultados). A hipótese do projeto é a linha da E1.</p><div style="overflow-x:auto"><div id="tH2"></div></div><p class="meta" style="margin-top:12px"><b>H1</b>: o comitê acerta a direção mais que cada modelo sozinho? McNemar nos dias em que o comitê operou (sem veto). Os dias-ação não são independentes (as ações se movem juntas): os p-valores são otimistas.</p><div style="overflow-x:auto"><div id="tH1"></div></div><p class="meta" id="mPT"></p></div>
 <div class="card"><h2>Ranking das ações</h2><p class="meta" id="mRank"></p><div class="scroll"><div id="tRank"></div></div></div>
 <div class="card"><h2>Os modelos nesta variante</h2><div id="tMod"></div></div>
+<div class="card" id="metodologia"><h2>Como foi feito</h2>
+<p class="meta"><b>Pergunta de pesquisa.</b> Um comitê de quatro técnicas de previsão, com filtro de entropia de Shannon, supera o Buy and Hold em retorno ajustado ao risco, líquido dos custos da B3?</p>
+<p class="meta"><b>Universo e período.</b> 47 ações de cinco índices setoriais da B3 (IEE, IFNC, IMOB, ICON e INDX), da lista de Queiroz e Torres (2024); a lista de referência tem 50, e PETR4, VALE3 e CSAN3 ainda não entraram. Teste fora da amostra de 2019 a 2024; 2018 só calibra o k da E4. Preços do COTAHIST (B3), abertura e fechamento ajustados por desdobramentos, bonificações e cisões; <b>sem dividendos</b> (retorno de preço). CDI diário do Banco Central (SGS 12).</p>
+<p class="meta"><b>Técnicas (votos usados como saem dos códigos do grupo).</b> <b>ARIMA</b>: versão automática do grupo; a ordem (p, d, q) é escolhida em 12 meses de treino antes de cada trimestre e o modelo prevê um passo à frente reajustado a cada dia; voto = direção entre a previsão de amanhã e a de hoje (regra do código do grupo). <b>CMTD1 e CMTD2</b>: cadeias de Markov de 1ª e 2ª ordem (três estados, 2ª ordem pelo modelo de Ching com pesos λ por simplex), reproduzidas em Python a partir do código PHP do grupo, janela deslizante de 12 meses. <b>LSTM</b>: código do grupo (lstm_meses.py), treino de 12 meses, retreino a cada 30 pregões, look_back 5; como o rótulo do código prevê o movimento de t+1 para t+2, o voto emitido em t entra no comitê em t+1.</p>
+<p class="meta"><b>Comitê.</b> Entropia H = −Σ p·log₂ p dos quatro votos. Se H > 0,9, veto (fica no CDI); senão, vale a direção com 3 ou 4 votos. Empate 2 × 2 ou votos dispersos = veto.</p>
+<p class="meta"><b>Execução e carteira.</b> Decisão no fechamento, ordem na abertura do pregão seguinte, custo de 0,08% por ordem (tarifas da B3 0,03% + slippage 0,05%). Cinco grupos com o mesmo capital, partes iguais dentro do grupo, cada ação comprada ou no CDI. Nada é vendido na virada do ano. Ação que sai da bolsa é vendida no último fechamento; o dinheiro rende CDI até 31/12 e é repartido entre as ações restantes do grupo.</p>
+<div style="overflow-x:auto"><table><thead><tr><th>Estratégia</th><th>Alta</th><th>Estável</th><th>Baixa</th><th>Veto</th><th>Origem</th></tr></thead><tbody>
+<tr><td>E1 · Estrita</td><td>compra (se fora)</td><td>nada</td><td>vende</td><td>vende</td><td>projeto original</td></tr>
+<tr><td>E2 · Restrição de caixa (50%)</td><td>compra 50% da fatia (se fora)</td><td>nada</td><td>vende</td><td>vende</td><td>redefinida após os primeiros resultados</td></tr>
+<tr><td>E3 · Ampliada (venda confirmada)</td><td>compra (se fora)</td><td>compra (se fora)</td><td>vende após 2 dias seguidos de baixa ou veto</td><td>idem</td><td>redefinida após os primeiros resultados</td></tr>
+<tr><td>E4 · Realização de lucro</td><td>compra (se fora)</td><td>compra (se fora)</td><td>vende</td><td>vende; também alvo e stop de k·σ₂₀ (k por Walk-Forward)</td><td>projeto original</td></tr>
+<tr><td>E5 · Proporcional à concordância</td><td>4 de 4 votos: 100% da fatia; 3 de 4: 50%</td><td>nada</td><td>vende</td><td>vende</td><td>acrescentada após os primeiros resultados</td></tr>
+<tr><td>E6 a E10</td><td colspan="3">as mesmas regras de E1, E5, E2, E3 e E4, respectivamente</td><td><b>segura a posição</b></td><td>acrescentadas após os primeiros resultados</td></tr>
+<tr><td>Buy and Hold</td><td colspan="4">compra tudo no início de 2019 (abertura do 2º pregão) e mantém até o fim de 2024</td><td>referência</td></tr>
+</tbody></table></div>
+<p class="meta" style="margin-top:10px"><b>Limitações a considerar.</b> (1) Sem dividendos: o Buy and Hold e as estratégias ficam em desvantagem frente ao CDI. (2) Oito das dez "saídas da bolsa" foram, na verdade, troca de código ou incorporação (BTOW3, LAME3, LAME4, IGTA3, CESP6, SULA11, BRML3 e TRPL4 seguiram como outra ação); o simulador as trata como saída. (3) As regras de E2 e E3 e as estratégias E5 a E10 foram definidas depois de ver os primeiros resultados; por isso os testes usam correção para várias comparações. (4) Um único período (2019–2024, com pandemia e Selic alta). (5) Imposto de renda não modelado.</p></div>
 </main>
 <footer id="rod"></footer>
 <script>
@@ -151,6 +177,7 @@ const V = () => VARIANTES[st.v];
 function alvosDoTipo(t){ return Object.keys(V().alvos).filter(k => V().alvos[k].tipo === t).sort(); }
 function init(){
   $("fVar").innerHTML = VARIANTES.map((v,i) => `<option value="${i}">${v.rotulo}</option>`).join("");
+  if (VARIANTES.length < 2) $("fVar").closest("label").style.display = "none";
   $("fEst").innerHTML = E.map(e => `<option value="${e}">${META.nomes[e]}</option>`).join("");
   $("fVar").onchange = e => { st.v = +e.target.value; preencherAlvo(); desenhar(); };
   $("fTipo").onchange = e => { st.tipo = e.target.value; preencherAlvo(); desenhar(); };
@@ -216,6 +243,22 @@ function desenhar(){
       v.controles.map(r => { const k = E.find(e => META.nomes[e] === r[0]); const ca = k && v.custo_alt ? v.custo_alt[k] : null;
         return `<tr><td>${r[0]}</td><td class="${cls(r[1])}">${fmt(r[1],1)}</td><td>${fmt(ca,1)}</td><td>${fmt(r[2],1)}</td><td>${fmt(r[3],1)} a ${fmt(r[4],1)}</td><td class="s">${fmt(r[5],0)}%</td><td>${fmt(r[6],1)}</td><td>${fmt(r[7],1)}</td><td class="${cls(r[8])} s">${fmt(r[8],1)}</td></tr>`; }));
   } else { $("tCtrl").innerHTML = "<p class='meta'>Sem controles nesta variante.</p>"; }
+  // sensibilidade
+  if (v.sens && v.sens.cenarios) {
+    const cs = v.sens.cenarios;
+    $("tSens").innerHTML = `<table><thead><tr><th rowspan="2">estratégia</th>${cs.map(c => `<th colspan="2" style="text-align:center">${c}</th>`).join("")}</tr><tr>${cs.map(() => "<th>retorno %</th><th>Sharpe</th>").join("")}</tr></thead><tbody>` +
+      v.sens.linhas.map(r => `<tr><td>${r[0]}</td>${r.slice(1).map((x,i) => `<td class="${cls(x)}${i % 2 ? "" : ""}">${fmt(x,2)}</td>`).join("")}</tr>`).join("") + "</tbody></table>";
+  }
+  // testes
+  if (v.h2 && Object.keys(v.h2).length) {
+    const cs = Object.keys(v.h2);
+    $("tH2").innerHTML = tabela(["estratégia"].concat(cs.flatMap(c => [`Sharpe (custo ${c})`, "Buy and Hold", "diferença", "p", "p Holm"])),
+      E.filter(e => e !== "BH").map(e => `<tr><td>${META.nomes[e]}</td>` + cs.map(c => { const r = v.h2[c][e] || [];
+        return `<td class="${cls(r[0])}">${fmt(r[0],2)}</td><td>${fmt(r[1],2)}</td><td class="${cls(r[2])}">${fmt(r[2],2)}</td><td>${fmt(r[4],3)}</td><td class="s">${fmt(r[5],3)}</td>`; }).join("") + "</tr>"));
+    $("tH1").innerHTML = tabela(["modelo","dias","acerto do comitê %","acerto do modelo %","só o comitê acerta","só o modelo acerta","p McNemar"],
+      v.h1.map(r => `<tr><td>${r[0]}</td><td>${fmt(r[1],0)}</td><td>${fmt(r[2],2)}</td><td>${fmt(r[3],2)}</td><td>${fmt(r[4],0)}</td><td>${fmt(r[5],0)}</td><td class="s">${r[6] < 0.0001 ? "< 0,0001" : fmt(r[6],4)}</td></tr>`));
+    $("mPT").textContent = v.pt && v.pt["acerto_%"] != null ? `Pesaran-Timmermann do comitê (alta x baixa): acerto ${fmt(v.pt["acerto_%"],2)}%, estatística ${fmt(v.pt.estatistica,2)}, p = ${v.pt.p < 0.0001 ? "< 0,0001" : fmt(v.pt.p,4)}.` : "";
+  }
   // modelos
   const M = v.modelos;
   $("tMod").innerHTML = tabela(["modelo","acerto de direção %","alta %","estável %","baixa %","veto %"],

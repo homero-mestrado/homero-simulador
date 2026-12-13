@@ -1,6 +1,10 @@
 """Módulos 5 e 6 — Carteira por grupos setoriais e Walk-Forward anual.
 
-Regras (config/parametros.yaml; decisões de 02/11/2026):
+A simulação OFICIAL é a contínua (simular_continuo, no fim deste arquivo): nada é vendido na virada
+do ano. As funções por ano abaixo (simular_ano etc.) ficam para a calibração do k da E4 no
+Walk-Forward, que avalia cada ano separadamente, e para os testes antigos.
+
+Regras das funções por ano (decisões de 02/11/2026):
   - 5 grupos com o mesmo capital; dentro do grupo, pesos iguais entre as ações vivas (fatias independentes).
   - Rebalanceamento no 1º pregão de cada ano de teste: cada fatia recomeça EM CAIXA com
     capital = patrimônio do grupo / nº de ações vivas. (Simplificação a validar com a orientadora.)
@@ -45,6 +49,12 @@ def _decisoes_motor(col: pd.Series) -> list:
     return out
 
 
+def _historico(m: "Mercado", acao: str, primeiro_dia, n: int = 21) -> np.ndarray:
+    """Os n fechamentos com negócio antes de `primeiro_dia` (para o σ20 da E4 no começo do ano)."""
+    s = m.fechamento[acao].loc[:primeiro_dia].dropna()
+    return s.iloc[:-1].tail(n).to_numpy(float) if len(s) > 1 else np.zeros(0)
+
+
 def simular_fatia_ano(acao: str, dias: pd.DatetimeIndex, capital: float, estrategia: str,
                       decisao: pd.DataFrame, m: Mercado, cfg: ConfigMotor):
     """Uma fatia num ano. Retorna (patrimônio diário no calendário do ano, nº de ordens, dias posicionado)."""
@@ -62,7 +72,7 @@ def simular_fatia_ano(acao: str, dias: pd.DatetimeIndex, capital: float, estrate
     res = simular_fatia(m.fechamento.loc[dn, acao].to_numpy(), dec, estrategia,
                         replace(cfg, capital=capital),
                         abertura=m.abertura.loc[dn, acao].fillna(m.fechamento.loc[dn, acao]).to_numpy(),
-                        cdi_diario=cdi_neg)
+                        cdi_diario=cdi_neg, historico=_historico(m, acao, dn[0]))
     patr = pd.Series(res.patrimonio, index=dn).reindex(dias)
     # antes do 1º negócio: caixa rendendo CDI; depois do último (saída da bolsa): caixa rendendo CDI
     ini = dias.get_loc(dn[0])
@@ -230,7 +240,7 @@ def _trecho_ano(acao: str, dias: pd.DatetimeIndex, estado: dict, estrategia: str
     dec = _decisoes_motor(decisao.loc[dn, acao]) if acao in decisao else [SEM_SINAL] * len(dn)
     res = simular_fatia(m.fechamento.loc[dn, acao].to_numpy(), dec, estrategia, cfg,
                         abertura=m.abertura.loc[dn, acao].fillna(m.fechamento.loc[dn, acao]).to_numpy(),
-                        cdi_diario=cdi_neg, estado=estado, final=final,
+                        cdi_diario=cdi_neg, estado=estado, final=final, historico=_historico(m, acao, dn[0]),
                         unanime=(m.unanime.loc[dn, acao].to_numpy() if m.unanime is not None and acao in m.unanime
                                  else None))
     est = dict(res.estado_final)

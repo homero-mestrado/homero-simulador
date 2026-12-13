@@ -15,12 +15,21 @@ import numpy as np
 import pandas as pd
 
 from .carteira import exposicao_fixa, simular_continuo
-from .sinais import CODIGO_VETO, comite_em_lote
+from .sinais import CODIGO_VETO
 
 
-def decisao_sem_veto(paineis: dict) -> pd.DataFrame:
-    """A direção da maioria em todos os dias (τ tão alto que nunca há veto)."""
-    return comite_em_lote(paineis, tau=99.0)[0]
+def decisao_sem_veto(paineis: dict, semente: int = 0) -> pd.DataFrame:
+    """A direção mais votada em todos os dias, sem veto. Empate (ex.: 2 x 2) é desfeito por sorteio,
+    para o controle não pender para nenhuma direção."""
+    modelos = list(paineis)
+    base = paineis[modelos[0]]
+    cubo = np.stack([paineis[k].reindex_like(base).to_numpy(float) for k in modelos])
+    n = np.sum(~np.isnan(cubo), axis=0)
+    cont = np.stack([np.sum(cubo == v, axis=0) for v in (1, 0, -1)]).astype(float)
+    cont += np.random.default_rng(semente).random(cont.shape) * 0.5          # só desempata
+    dec = np.array([1, 0, -1])[np.argmax(cont, axis=0)].astype(float)
+    dec[n == 0] = np.nan
+    return pd.DataFrame(dec, index=base.index, columns=base.columns)
 
 
 def veto_aleatorio(dec_real: pd.DataFrame, dec_sem_veto: pd.DataFrame, semente: int) -> pd.DataFrame:
@@ -41,18 +50,21 @@ def _acum(r: dict) -> float:
 
 
 def rodar(anos, dec_real, paineis, m, cfg, k_por_ano, estrategias, res_real: dict, n_sorteios: int = 20,
-          semente: int = 2026, ret_bh: pd.Series | None = None, progresso=None) -> pd.DataFrame:
+          semente: int = 2026, ret_bh: pd.Series | None = None, progresso=None,
+          extra: dict | None = None) -> pd.DataFrame:
     """Tabela por estratégia: real, veto aleatório (média, faixa 5%-95%, % de sorteios >= real) e
     exposição equivalente."""
-    sem_veto = decisao_sem_veto(paineis)
     sorteados = {e: [] for e in estrategias}
-    for i in range(n_sorteios):
-        dec_aleat = veto_aleatorio(dec_real, sem_veto, semente + i)
+    extra = extra or {}
+    for i in range(max([n_sorteios] + list(extra.values()))):
+        dec_aleat = veto_aleatorio(dec_real, decisao_sem_veto(paineis, semente + 1000 + i), semente + i)
         for e in estrategias:
+            if i >= max(n_sorteios, extra.get(e, 0)):
+                continue
             k = k_por_ano if e in ("E4", "E10") else None
             sorteados[e].append(_acum(simular_continuo(anos, e, dec_aleat, m, cfg, k_por_ano=k)))
         if progresso:
-            progresso(i + 1, n_sorteios)
+            progresso(i + 1, max([n_sorteios] + list(extra.values())))
     linhas = []
     for e in estrategias:
         real = _acum(res_real[e])
@@ -63,7 +75,7 @@ def rodar(anos, dec_real, paineis, m, cfg, k_por_ano, estrategias, res_real: dic
         linhas.append({"estrategia": e, "real_%": real,
                        "veto_aleatorio_media_%": float(s.mean()), "veto_aleatorio_p5_%": float(np.percentile(s, 5)),
                        "veto_aleatorio_p95_%": float(np.percentile(s, 95)),
-                       "sorteios_iguais_ou_melhores_%": 100 * float((s >= real).mean()),
+                       "sorteios_iguais_ou_melhores_%": 100 * float((s >= real).mean()), "sorteios": len(s),
                        "fracao_media_investida_%": 100 * w, "exposicao_equivalente_%": ctrl_acum,
                        "real_menos_exposicao_pp": real - ctrl_acum})
     return pd.DataFrame(linhas).set_index("estrategia")

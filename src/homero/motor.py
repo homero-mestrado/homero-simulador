@@ -163,7 +163,8 @@ def _decidir_ordem(estrategia: str, decisao, qtd: float, caixa: float, patrimoni
 def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: str,
                   cfg: ConfigMotor = ConfigMotor(), abertura: Optional[Sequence[float]] = None,
                   cdi_diario: Optional[Sequence[float]] = None, estado: Optional[dict] = None,
-                  final: bool = True, unanime: Optional[Sequence[bool]] = None) -> ResultadoFatia:
+                  final: bool = True, unanime: Optional[Sequence[bool]] = None,
+                  historico: Optional[Sequence[float]] = None) -> ResultadoFatia:
     """Simula uma estratégia numa fatia.
 
     fechamento : preços de fechamento por pregão
@@ -214,7 +215,7 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
             custo_total += valor * c
             p0 = preco
             if estrategia in ("E4", "E10") and cfg.e4_regra == "alvo_stop":
-                sig = cfg.sigma_fixo if cfg.sigma_fixo is not None else _sigma20(fech, t)
+                sig = cfg.sigma_fixo if cfg.sigma_fixo is not None else _sigma20(fech_sig, t + n_hist)
                 alvo, stop = p0 * (1 + cfg.k * sig), p0 * (1 - cfg.k * sig)
             ordens.append((t, "compra", preco, valor, motivo))
         else:
@@ -227,6 +228,9 @@ def simular_fatia(fechamento: Sequence[float], decisoes: Sequence, estrategia: s
             p0 = alvo = stop = None
             ordens.append((t, "venda", preco, bruto, motivo))
 
+    # fechamentos anteriores ao trecho (ex.: fim do ano anterior), só para o σ20 da E4 nos primeiros dias
+    hist = np.asarray(historico, dtype=float) if historico is not None else np.zeros(0)
+    fech_sig, n_hist = np.concatenate([hist, np.asarray(fech, dtype=float)]), len(hist)
     for t in range(n):
         ultimo = t == n - 1 and final
         # 1) ordem pendente
