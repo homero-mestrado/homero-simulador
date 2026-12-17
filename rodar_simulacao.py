@@ -32,7 +32,7 @@ from homero.motor import ATIVAS, ConfigMotor  # noqa: E402
 from homero.sinais import comite_em_lote, ler_votos, painel_votos, votos_demonstracao  # noqa: E402
 
 from homero.graficos import NOMES, grafico_patrimonio  # noqa: E402
-from homero import controles, interface, relatorio_acoes, resultados_anuais, testes  # noqa: E402
+from homero import controles, ingenuos, interface, relatorio_acoes, resultados_anuais, testes  # noqa: E402
 
 
 def carregar_mercado():
@@ -139,7 +139,40 @@ def main():
                                          "p Holm (10 estratégias)"]] for k, v in h2.items()}, axis=1)
     tab_h2.index = [NOMES[e] for e in tab_h2.index]
     tab_h2.index.name = "estratégia"
-    tab_h1 = testes.teste_h1(decisao, paineis, m.fechamento, anos_teste)
+    # H2 também por bootstrap estudentizado em blocos circulares (Ledoit e Wolf, 2008, seção 3.2)
+    print("H2 por bootstrap em blocos (Ledoit-Wolf): 10 estratégias x 2 custos x 3 tamanhos de bloco...")
+    blocos = (5, 10, 20)
+    h2b = {}
+    for nome_c, R_ in (("0,08%", res), ("0,03%", res_alt)):
+        t = pd.DataFrame({e: {f"p boot (bloco {b})": testes.sharpe_diff_bootstrap(R_[e]["retornos"], R_["BH"]["retornos"],
+                                                                                    m.cdi, bloco=b)["p_unilateral_boot"]
+                              for b in blocos} for e in ATIVAS}).T
+        t["p Holm (bloco 10)"] = testes.holm(t["p boot (bloco 10)"])
+        h2b[nome_c] = t
+    tab_h2b = pd.concat({f"custo {k}": v for k, v in h2b.items()}, axis=1)
+    tab_h2b.index = [NOMES[e] for e in tab_h2b.index]
+    tab_h2b.index.name = "estratégia"
+    # preditores ingênuos (sem modelo): referência para o acerto e para a E1
+    print("Preditores ingênuos e H1 com bootstrap por dia...")
+    ing = ingenuos.todos(m.fechamento[UNIVERSO])
+    tab_h1 = testes.teste_h1(decisao, paineis, m.fechamento, anos_teste, ingenuos=ing)
+    tab_acertos = tab_h1.attrs["acertos"]
+    linhas_ing = {"E1 com o comitê": (res["E1"], bruto["E1"])}
+    for nome_i, painel_i in ing.items():
+        d_i = painel_i.reindex_like(decisao)
+        linhas_ing[f"E1 com {nome_i.lower()}"] = (simular_continuo(anos_teste, "E1", d_i, m, cfg),
+                                                    simular_continuo(anos_teste, "E1", d_i, m, cfg0)["retornos"])
+    tab_ing = {}
+    for nome_i, (r_i, b_i) in linhas_ing.items():
+        s_i, sb_i = resumo_retornos(r_i["retornos"], m.cdi), resumo_retornos(b_i, m.cdi)
+        lw = testes.sharpe_diff(res["E1"]["retornos"], r_i["retornos"], m.cdi)
+        tab_ing[nome_i] = {"retorno bruto %": sb_i["retorno_total_%"], "retorno líquido %": s_i["retorno_total_%"],
+                           "Sharpe bruto": sb_i["sharpe"], "Sharpe líquido": s_i["sharpe"], "ordens": r_i["ordens"],
+                           "custos (% do capital inicial)": 100 * r_i["custo"] / r_i["capital"],
+                           "dias posicionado %": 100 * r_i["exposicao"],
+                           "p: E1 do comitê tem Sharpe maior": np.nan if nome_i == "E1 com o comitê" else lw["p_unilateral"]}
+    tab_ing = pd.DataFrame(tab_ing).T
+    tab_ing.index.name = "estratégia"
     # controles: veto aleatório e exposição equivalente
     cc = cfg_yaml.get("controles", {})
     print(f"Controles: {cc.get('sorteios', 20)} sorteios de veto aleatório para cada estratégia (alguns minutos)...")
@@ -226,10 +259,11 @@ def main():
     rotulo = "Votos originais das quatro técnicas"
     descricao = (f"Comitê {'+'.join(usados)}, τ = {str(tau).replace('.', ',')}; votos intactos de cada técnica; "
                  "execução na abertura do pregão seguinte; custo 0,08% por ordem. "
-                 "E5 a E10 acrescentadas após os primeiros resultados; E6 a E10 = E1, E5, E2, E3 e E4 segurando a posição no veto. E2 investe no máximo 50% da fatia; E3 só vende após 2 dias seguidos de baixa ou veto; E5 investe 100% com 4 de 4 votos em alta e 50% com 3 de 4")
+                 "E5 a E10 acrescentadas após os primeiros resultados; E6 a E10 = E1, E5, E2, E3 e E4 segurando a posição no veto. E2 investe 50% do patrimônio da fatia ao comprar; E3 só vende após 2 dias seguidos de baixa ou veto; E5 completa a posição até 100% da fatia com 4 de 4 votos em alta e até 50% com 3 de 4")
     pasta_int = out / "interface"
     interface.exportar(pasta_int, modo, rotulo, descricao, R, C, ports, S, m.cdi, anos_teste, resumo_mod,
-                       controles=tab_ctrl, custo_alt=liq_alt, h2=h2, h1=tab_h1, sens=tab_sens)
+                       controles=tab_ctrl, custo_alt=liq_alt, h2=h2, h1=tab_h1, sens=tab_sens,
+                       h2b=h2b, ingenua=tab_ing)
     arq_int = interface.montar(pasta_int)
     # cópia para o site do GitHub Pages (pasta docs/ do repositório): suba com o GitHub Desktop
     docs = RAIZ / "docs"
@@ -251,7 +285,7 @@ def main():
                  "então não há veto e a decisão é o próprio voto do modelo. É o controle \"modelo isolado\" "
                  "da especificação (seção 4.11).</div>")
     css = """body{font-family:system-ui,Segoe UI,sans-serif;max-width:1050px;margin:24px auto;padding:0 16px;
-    color:#0b0b0b;background:#fcfcfb}h1{font-size:22px}h2{font-size:17px;margin-top:28px}
+    color:#0b0b0b;background:#fcfcfb}h1{font-size:22px}h2{font-size:17px;margin-top:28px}h3{font-size:15px;margin-top:20px}
     .t{border-collapse:collapse;font-size:13px;margin:8px 0}.t th,.t td{padding:5px 10px;border-bottom:1px solid #ecebe8;
     text-align:right}.t th:first-child,.t td:first-child{text-align:left}.t thead th{color:#52514e;font-weight:600}
     .aviso{background:#fdecea;border-left:4px solid #e34948;padding:10px 14px;margin:12px 0}
@@ -290,14 +324,29 @@ slippage (0,10% e 0,20%) prevista na especificação; 0,03% = corretora sem corr
 <p class="meta">Sharpe anualizado do excesso sobre o CDI; diferença = estratégia − Buy and Hold; EP pelo método delta com
 covariância HAC (Newey-West); p unilateral para H1: Sharpe da estratégia maior. Holm corrige para as 10 estratégias
 (E5 a E10 foram criadas depois dos primeiros resultados). A hipótese principal do projeto é a linha da E1.</p>
-<h2>11. H1: o comitê acerta mais que cada modelo? (McNemar e Pesaran-Timmermann)</h2>{fmt(tab_h1, 3)}
-<p class="meta">Só nos dias em que o comitê operou (sem veto). Pesaran-Timmermann do comitê (alta x baixa):
-acerto {tab_h1.attrs['pt']['acerto_%']:.2f}%, estatística {tab_h1.attrs['pt']['estatistica']:.2f},
-p = {tab_h1.attrs['pt']['p']:.4f}. Os dias-ação não são independentes (as ações se movem juntas): os p-valores são
-otimistas.</p>
+<h3>10b. H2 por bootstrap estudentizado em blocos circulares (p unilateral)</h3>{fmt(tab_h2b, 4)}
+<p class="meta">Versão recomendada por Ledoit e Wolf (2008, seção 3.2): 4.999 reamostras de blocos de 5, 10 e 20 pregões
+consecutivos, que preservam a dependência no tempo. A conclusão não deve depender do tamanho do bloco.</p>
+<h2>11. H1: o comitê acerta mais que cada modelo e que os preditores ingênuos?</h2>{fmt(tab_h1, 3)}
+<p class="meta">Só nos dias em que o comitê operou (sem veto). "p McNemar" supõe dias-ação independentes (otimista);
+"p bootstrap por dia" reamostra blocos de 10 pregões com todas as ações de cada dia juntas (4.999 reamostras): não supõe
+independência entre ações nem entre dias seguidos. Diferença = acerto do comitê − acerto do outro, em pontos percentuais.
+Pesaran-Timmermann do comitê (alta x baixa): acerto {tab_h1.attrs['pt']['acerto_%']:.2f}%,
+p usual = {tab_h1.attrs['pt']['p']:.4f}; excesso sobre o acaso {100*tab_h1.attrs['pt_dias']['estat']:.2f} p.p.,
+p por dia = {tab_h1.attrs['pt_dias']['p_boot']:.4f}.</p>
+<h3>11b. Acerto de cada fonte sozinha, em todos os dias em que votou</h3>{fmt(tab_acertos, 3)}
+<p class="meta">Preditores ingênuos: <b>sempre alta</b>; <b>persistência</b> (repete a direção do dia); <b>maioria 12 meses</b>
+(a direção mais frequente nos últimos 252 pregões). "Excesso sobre o acaso" = acerto − acerto esperado se previsão e
+realização fossem independentes (Pesaran-Timmermann), com p por bootstrap de dias.</p>
+<h2>12. A E1 com sinais ingênuos no lugar do comitê</h2>{fmt(tab_ing, 3)}
+<p class="meta">Mesma estratégia, mesmos custos e execução; só o sinal muda. O p compara o Sharpe líquido da E1 do comitê
+com o da linha (Ledoit-Wolf, unilateral): p pequeno indica que o comitê é melhor que o sinal ingênuo.</p>
 </body></html>"""
     tab_ctrl.to_csv(out / f"controles_{modo}.csv")
     tab_h2.to_csv(out / f"teste_H2_{modo}.csv")
+    tab_h2b.to_csv(out / f"teste_H2_bootstrap_{modo}.csv")
+    tab_acertos.to_csv(out / f"acertos_e_ingenuos_{modo}.csv")
+    tab_ing.to_csv(out / f"E1_com_sinais_ingenuos_{modo}.csv")
     tab_h1.to_csv(out / f"teste_H1_{modo}.csv")
     tab_sens.to_csv(out / f"sensibilidade_{modo}.csv")
     arq = out / f"relatorio_{modo}.html"

@@ -65,7 +65,7 @@ O simulador nunca chama os modelos: ARIMA (Python), Markov (PHP) e LSTM (Python)
 | 4. Motor de uma fatia | `src/homero/motor.py` | ✅ cenários A, B, C: 30/30 |
 | 5–6. Carteira e Walk-Forward | `src/homero/carteira.py` | ✅ simulação contínua (sem venda na virada do ano) |
 | 7. Controles | `src/homero/controles.py` | ✅ B&H, CDI, exposição fixa e equivalente, veto aleatório |
-| 8. Métricas e testes | `src/homero/metricas.py`, `src/homero/testes.py` | ✅ H2 Ledoit-Wolf, H1 McNemar e Pesaran-Timmermann |
+| 8. Métricas e testes | `src/homero/metricas.py`, `src/homero/testes.py`, `src/homero/ingenuos.py` | ✅ H2 Ledoit-Wolf (assintótico e bootstrap estudentizado em blocos 5/10/20); H1 McNemar e Pesaran-Timmermann (usuais e por bootstrap de dias em blocos de 10); preditores ingênuos (sempre alta, persistência, maioria 12 meses) em H1 e como sinal da E1 |
 | Votos ARIMA | `gerar_votos_arima.py` + `adaptadores/arima/` | ✅ |
 | Votos Markov 1ª e 2ª ordem | `gerar_votos_markov.py` + `adaptadores/markov/` | ✅ reprodução do `actionSegundaordem` (simplex conferido com a biblioteca PHP) |
 | Votos LSTM | `gerar_votos_lstm.py` + `adaptadores/lstm/` | ✅ reprodução do `lstm_meses.py` (treino 12 meses, blocos de 30 pregões, look_back 5, voto de t entra em t+1) |

@@ -22,10 +22,14 @@ def _r(x, d=2):
     return None if x is None or (isinstance(x, float) and np.isnan(x)) else round(float(x), d)
 
 
+H1_COLS = ["dias-ação", "acerto comitê %", "acerto do outro %", "só comitê acerta (b)", "só o outro acerta (c)",
+           "p McNemar", "diferença (p.p.)", "IC95% inf", "IC95% sup", "p bootstrap por dia"]
+
+
 def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFrame, C: pd.DataFrame, ports: dict,
              S: dict, cdi: pd.Series, anos: list, resumo_modelos: dict, controles: pd.DataFrame | None = None,
              custo_alt: dict | None = None, h2: dict | None = None, h1: pd.DataFrame | None = None,
-             sens: pd.DataFrame | None = None) -> Path:
+             sens: pd.DataFrame | None = None, h2b: dict | None = None, ingenua: pd.DataFrame | None = None) -> Path:
     """Grava os dados de uma simulação (uma variante) para a interface."""
     semanas = None
     alvos = {}
@@ -63,8 +67,13 @@ def exportar(pasta: Path, modo: str, rotulo: str, descricao: str, R: pd.DataFram
              "h2": {c: {e: [_r(r["sharpe_estrategia"], 3), _r(r["sharpe_bh"], 3), _r(r["diferenca"], 3), _r(r["ep"], 3),
                             _r(r["p_unilateral"], 4), _r(r["p Holm (10 estratégias)"], 4)] for e, r in t.iterrows()}
                     for c, t in (h2 or {}).items()},
-             "h1": ([[i] + [_r(x, 4) for x in row] for i, row in h1.iterrows()] if h1 is not None else []),
+             "h2b": {c: {e: _r(t.loc[e, "p boot (bloco 10)"], 4) for e in t.index} for c, t in (h2b or {}).items()},
+             "h1": ([[i, row["tipo"]] + [_r(row[c], 4) for c in H1_COLS] for i, row in h1.iterrows()] if h1 is not None else []),
              "pt": ({k: _r(v, 4) for k, v in h1.attrs.get("pt", {}).items()} if h1 is not None else {}),
+             "pt_dias": ({k: _r(v, 5) for k, v in h1.attrs.get("pt_dias", {}).items()} if h1 is not None else {}),
+             "acertos": ([[i] + [_r(x, 4) for x in row] for i, row in h1.attrs["acertos"].iterrows()]
+                         if h1 is not None and "acertos" in h1.attrs else []),
+             "ingenua": ([[i] + [_r(x, 4) for x in row] for i, row in ingenua.iterrows()] if ingenua is not None else []),
              "sens": ({"cenarios": list(dict.fromkeys(c for c, _ in sens.columns)),
                        "linhas": [[i] + [_r(x, 2) for x in row] for i, row in sens.iterrows()]} if sens is not None else {})}
     pasta.mkdir(parents=True, exist_ok=True)
@@ -144,7 +153,7 @@ footer{color:var(--tx3);font-size:12px;max-width:1240px;margin:0 auto;padding:0 
 <div class="card"><h2>Custos descontados</h2><p class="meta">0,08% por ordem sobre o valor negociado (emolumentos 0,03% + slippage 0,05%), capital inicial de R$ 1.000.000. A coluna "perda" é a diferença entre o retorno bruto e o líquido no período.</p><div id="tCustos"></div><div class="grid2" style="margin-top:10px"><div><p class="meta"><b>Custo por ano (R$)</b></p><div id="tCustoAno"></div></div><div><p class="meta"><b>Ordens por ano</b></p><div id="tOrdAno"></div></div></div></div>
 <div class="card"><h2>Controles: o comitê agrega valor? (carteira total)</h2><p class="meta"><b>Veto aleatório</b>: o mesmo comitê, mas os dias vetados são sorteados na mesma proporção de cada ação. "Sorteios iguais ou melhores" perto de 0% indica que o filtro de entropia escolhe os dias melhor que o acaso; perto de 50%, que não agrega nada. <b>Exposição equivalente</b>: carteira sem sinal com a mesma fração média investida em ações (o resto no CDI). <b>Custo de 0,03%</b>: corretora sem corretagem e ordem no leilão de abertura (só as tarifas da B3).</p><div style="overflow-x:auto"><div id="tCtrl"></div></div></div>
 <div class="card"><h2>Sensibilidade: custos e momento da execução (carteira total)</h2><p class="meta">Retorno acumulado 2019–2024 e Sharpe (excesso sobre o CDI) em cada cenário. Base = 0,08% por ordem e execução na abertura do pregão seguinte. "Mesmo fechamento" usa o preço do próprio dia do sinal: limite otimista, não realizável.</p><div style="overflow-x:auto"><div id="tSens"></div></div></div>
-<div class="card"><h2>Testes estatísticos (carteira total)</h2><p class="meta"><b>H2, hipótese principal</b>: o Sharpe líquido da estratégia supera o do Buy and Hold? Ledoit e Wolf (2008): diferença de Sharpe (excesso sobre o CDI, anualizado) com erro-padrão HAC. p unilateral e p corrigido por Holm para as 10 estratégias (E5 a E10 foram criadas depois dos primeiros resultados). A hipótese do projeto é a linha da E1.</p><div style="overflow-x:auto"><div id="tH2"></div></div><p class="meta" style="margin-top:12px"><b>H1</b>: o comitê acerta a direção mais que cada modelo sozinho? McNemar nos dias em que o comitê operou (sem veto). Os dias-ação não são independentes (as ações se movem juntas): os p-valores são otimistas.</p><div style="overflow-x:auto"><div id="tH1"></div></div><p class="meta" id="mPT"></p></div>
+<div class="card"><h2>Testes estatísticos (carteira total)</h2><p class="meta"><b>H2, hipótese principal</b>: o Sharpe líquido da estratégia supera o do Buy and Hold? Ledoit e Wolf (2008): diferença de Sharpe (excesso sobre o CDI, anualizado) com erro-padrão HAC. p unilateral (método delta com HAC), p por <i>bootstrap</i> estudentizado em blocos de 10 pregões (versão recomendada pelos autores) e p corrigido por Holm para as 10 estratégias (E5 a E10 foram criadas depois dos primeiros resultados). A hipótese do projeto é a linha da E1, avaliada sozinha.</p><div style="overflow-x:auto"><div id="tH2"></div></div><p class="meta" style="margin-top:12px"><b>H1</b>: o comitê acerta a direção mais que cada técnica sozinha e que preditores ingênuos (sem modelo)? Só nos dias em que o comitê operou. "p McNemar" supõe dias-ação independentes e é otimista; "p por dia" reamostra blocos de 10 pregões com todas as ações de cada dia juntas e não supõe independência.</p><div style="overflow-x:auto"><div id="tH1"></div></div><p class="meta" id="mPT"></p><p class="meta" style="margin-top:12px"><b>Acerto de cada fonte sozinha</b>, em todos os dias em que votou. Ingênuos: <b>sempre alta</b>; <b>persistência</b> (repete a direção do dia); <b>maioria 12 meses</b> (direção mais frequente nos últimos 252 pregões). "Acima do acaso" = acerto − acerto esperado se previsão e realização fossem independentes (Pesaran-Timmermann), com p por dia.</p><div style="overflow-x:auto"><div id="tAc"></div></div><p class="meta" style="margin-top:12px"><b>A E1 com sinais ingênuos</b> no lugar do comitê (mesmos custos e execução). p: o Sharpe líquido da E1 do comitê é maior que o da linha?</p><div style="overflow-x:auto"><div id="tIng"></div></div></div>
 <div class="card"><h2>Ranking das ações</h2><p class="meta" id="mRank"></p><div class="scroll"><div id="tRank"></div></div></div>
 <div class="card"><h2>Os modelos nesta variante</h2><div id="tMod"></div></div>
 <div class="card" id="metodologia"><h2>Como foi feito</h2>
@@ -252,12 +261,18 @@ function desenhar(){
   // testes
   if (v.h2 && Object.keys(v.h2).length) {
     const cs = Object.keys(v.h2);
-    $("tH2").innerHTML = tabela(["estratégia"].concat(cs.flatMap(c => [`Sharpe (custo ${c})`, "Buy and Hold", "diferença", "p", "p Holm"])),
+    const pv = x => x == null ? "–" : (x < 0.0001 ? "< 0,0001" : fmt(x,4));
+    $("tH2").innerHTML = tabela(["estratégia"].concat(cs.flatMap(c => [`Sharpe (custo ${c})`, "Buy and Hold", "diferença", "p", "p bootstrap", "p Holm"])),
       E.filter(e => e !== "BH").map(e => `<tr><td>${META.nomes[e]}</td>` + cs.map(c => { const r = v.h2[c][e] || [];
-        return `<td class="${cls(r[0])}">${fmt(r[0],2)}</td><td>${fmt(r[1],2)}</td><td class="${cls(r[2])}">${fmt(r[2],2)}</td><td>${fmt(r[4],3)}</td><td class="s">${fmt(r[5],3)}</td>`; }).join("") + "</tr>"));
-    $("tH1").innerHTML = tabela(["modelo","dias","acerto do comitê %","acerto do modelo %","só o comitê acerta","só o modelo acerta","p McNemar"],
-      v.h1.map(r => `<tr><td>${r[0]}</td><td>${fmt(r[1],0)}</td><td>${fmt(r[2],2)}</td><td>${fmt(r[3],2)}</td><td>${fmt(r[4],0)}</td><td>${fmt(r[5],0)}</td><td class="s">${r[6] < 0.0001 ? "< 0,0001" : fmt(r[6],4)}</td></tr>`));
-    $("mPT").textContent = v.pt && v.pt["acerto_%"] != null ? `Pesaran-Timmermann do comitê (alta x baixa): acerto ${fmt(v.pt["acerto_%"],2)}%, estatística ${fmt(v.pt.estatistica,2)}, p = ${v.pt.p < 0.0001 ? "< 0,0001" : fmt(v.pt.p,4)}.` : "";
+        const pb = v.h2b && v.h2b[c] ? v.h2b[c][e] : null;
+        return `<td class="${cls(r[0])}">${fmt(r[0],2)}</td><td>${fmt(r[1],2)}</td><td class="${cls(r[2])}">${fmt(r[2],2)}</td><td>${fmt(r[4],3)}</td><td>${pb == null ? "–" : fmt(pb,3)}</td><td class="s">${fmt(r[5],3)}</td>`; }).join("") + "</tr>"));
+    $("tH1").innerHTML = tabela(["comparado com","tipo","dias-ação","acerto do comitê %","acerto do outro %","diferença (p.p.)","IC 95%","p McNemar","p por dia"],
+      v.h1.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${fmt(r[2],0)}</td><td>${fmt(r[3],2)}</td><td>${fmt(r[4],2)}</td><td class="${cls(r[8])}">${fmt(r[8],2)}</td><td>[${fmt(r[9],2)}; ${fmt(r[10],2)}]</td><td>${pv(r[7])}</td><td class="s">${pv(r[11])}</td></tr>`));
+    $("mPT").textContent = v.pt && v.pt["acerto_%"] != null ? `Pesaran-Timmermann do comitê (alta x baixa): acerto ${fmt(v.pt["acerto_%"],2)}%, p usual ${pv(v.pt.p)}` + (v.pt_dias && v.pt_dias.estat != null ? `; excesso sobre o acaso ${fmt(100*v.pt_dias.estat,2)} p.p., p por dia ${pv(v.pt_dias.p_boot)}.` : ".") : "";
+    if (v.acertos && v.acertos.length) $("tAc").innerHTML = tabela(["fonte","dias-ação","cobertura %","acerto %","votos de alta %","acima do acaso (p.p.)","p usual","p por dia"],
+      v.acertos.map(r => `<tr><td>${r[0]}</td><td>${fmt(r[1],0)}</td><td>${fmt(r[2],1)}</td><td>${fmt(r[3],2)}</td><td>${fmt(r[4],1)}</td><td class="${cls(r[5])}">${fmt(r[5],2)}</td><td>${pv(r[6])}</td><td class="s">${pv(r[7])}</td></tr>`));
+    if (v.ingenua && v.ingenua.length) $("tIng").innerHTML = tabela(["estratégia","retorno bruto %","retorno líquido %","Sharpe bruto","Sharpe líquido","ordens","custos (% do capital)","dias posicionado %","p"],
+      v.ingenua.map(r => `<tr><td>${r[0]}</td><td class="${cls(r[1])}">${fmt(r[1],1)}</td><td class="${cls(r[2])}">${fmt(r[2],1)}</td><td class="${cls(r[3])}">${fmt(r[3],2)}</td><td class="${cls(r[4])}">${fmt(r[4],2)}</td><td>${fmt(r[5],0)}</td><td>${fmt(r[6],1)}</td><td>${fmt(r[7],1)}</td><td class="s">${pv(r[8])}</td></tr>`));
   }
   // modelos
   const M = v.modelos;
